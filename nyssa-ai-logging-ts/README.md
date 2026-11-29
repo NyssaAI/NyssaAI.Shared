@@ -55,6 +55,11 @@ await startSpan("checkout-order", { OrderId: 1042, CustomerTier: "Enterprise" },
 
 ## 3. Canonical JSON file format
 
+The OpenTelemetry bridge uses the original message template as `body`, maps `Operation` to
+`event.name`, and keeps trace/span identifiers in the record context. Install and configure an
+OpenTelemetry SDK/exporter in the application; this package does not select a vendor.
+See the [cross-language logging contract](../docs/logging/cross-language-record-contract.md).
+
 ```json
 {
   "Timestamp": "2026-11-05T14:23:45.123Z",
@@ -74,3 +79,6 @@ await startSpan("checkout-order", { OrderId: 1042, CustomerTier: "Enterprise" },
   }
 }
 ```
+
+The C#, TypeScript, and Python record contract is described in
+[`docs/logging/cross-language-record-contract.md`](../docs/logging/cross-language-record-contract.md).

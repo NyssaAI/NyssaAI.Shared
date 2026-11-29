@@ -19,13 +19,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from contextlib import AbstractContextManager
 import logging
 import os
-from pathlib import Path
 import re
 import sys
+from collections.abc import Mapping
+from contextlib import AbstractContextManager
+from pathlib import Path
 from types import TracebackType
 from typing import final
 
@@ -85,6 +85,7 @@ class LoggingBuilder:
         self._has_stderr = False
         self._has_console = False
         self._has_otel = False
+        self._otel_handler: logging.Handler | None = None
         self._disposed = False
 
         self._target_logger.setLevel(to_python_log_level(self._minimum_level))
@@ -182,14 +183,25 @@ class LoggingBuilder:
     ) -> LoggingBuilder:
         """Enable or disable OpenTelemetry log bridging and programmatic span support."""
         set_otel_enabled(enabled)
-        if enabled and not self._has_otel:
-            self._has_otel = True
+        if enabled:
+            if self._otel_handler is not None:
+                return self
             handler = create_otel_handler(
                 minimum_level=minimum_level,
                 clock=self._clock,
                 record_sink=self._otel_records.append,
             )
             self.add_handler(handler)
+            self._otel_handler = handler
+            self._has_otel = True
+        elif self._otel_handler is not None:
+            self._target_logger.removeHandler(self._otel_handler)
+            if self._otel_handler in self._handlers:
+                self._handlers.remove(self._otel_handler)
+            self._otel_handler.flush()
+            self._otel_handler.close()
+            self._otel_handler = None
+            self._has_otel = False
         return self
 
     def add_handler(self, handler: logging.Handler) -> LoggingBuilder:
@@ -230,6 +242,7 @@ class LoggingBuilder:
         if self._has_otel:
             set_otel_enabled(False)
             self._has_otel = False
+        self._otel_handler = None
 
         if _ACTIVE_BUILDERS.get(self._logger_key) is self:
             del _ACTIVE_BUILDERS[self._logger_key]

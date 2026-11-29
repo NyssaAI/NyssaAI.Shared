@@ -104,19 +104,23 @@ services.AddLogging(logging => logging
 
 This preserves any providers already registered by the application or host. The file logger's own failure diagnostics, such as an inaccessible file, a rotation failure, or a permission failure, still write directly to standard error. Those diagnostics are independent of the configured logging destinations and log-level filters.
 
-### Add OpenTelemetry
+### Export logs with OpenTelemetry
 
-Install `OpenTelemetry.Exporter.OpenTelemetryProtocol` in the application, then add its provider to the chain:
+Nyssa's `enableOtel` option registers the provider-neutral OpenTelemetry logging pipeline and
+normalizes Nyssa fields such as `EventId.Name` to `event.name`. The application owns the exporter;
+install the exporter package you need and configure it in the callback:
 
 ```csharp
 using OpenTelemetry.Logs;
 
-services.AddNyssaLogging()
-    .WithRotatingJsonLog("application-log.json")
-    .AddOpenTelemetry(options => options.AddOtlpExporter());
+services.AddNyssaLogging(
+    enableOtel: true,
+    configureOtel: options => options.AddOtlpExporter());
 ```
 
-The application configures the exporter and collector endpoint using [OpenTelemetry's settings](https://opentelemetry.io/docs/languages/dotnet/exporters/). NyssaAI.Logging does not install an exporter or add tracing and metrics. The same `logger.LogInformation(...)` call reaches each configured logging provider.
+Configure the endpoint and credentials using [OpenTelemetry's settings](https://opentelemetry.io/docs/languages/dotnet/exporters/).
+NyssaAI.Logging does not select or install a vendor exporter. The same `logger.LogInformation(...)`
+call reaches the JSONL and OpenTelemetry destinations.
 
 ### Choose which records reach a file
 
@@ -164,7 +168,7 @@ The file contains one complete JSON object per line. This example is expanded fo
 
 ```json
 {
-  "Timestamp": "2026-10-12T14:23:45.1234567Z",
+  "Timestamp": "2026-10-12T14:23:45.123Z",
   "Level": "Information",
   "Message": "Order 1042 placed",
   "Module": "MyApp.OrderService",
@@ -180,7 +184,7 @@ The fields have fixed names:
 
 | Field | What it contains |
 | --- | --- |
-| `Timestamp` | UTC time in ISO-8601 round-trip format. |
+| `Timestamp` | UTC RFC 3339 with exactly three fractional digits, for example `2026-10-12T14:23:45.123Z`. |
 | `Level` | The logging level, such as `Information` or `Error`. |
 | `Message` | The formatted message, including its supplied values. |
 | `Module` | The logger category. For `ILogger<T>`, this is the type's full name. |
@@ -208,11 +212,11 @@ Use placeholders to name the values you want to search later:
 logger.LogInformation("Order {OrderId} total is {Amount}", orderId, amount);
 ```
 
-Strings, booleans, `int`, `long`, finite `float` and `double` values, and `decimal` values retain their JSON types. Null values become JSON `null`. Dates and GUIDs become strings. Other values, including nested objects and collections, use their `ToString()` output; the provider does not serialize their properties.
+Strings, booleans, finite numbers, and null values retain their JSON types. Dates are normalized to UTC with millisecond precision. Nested JSON-compatible objects and collections retain their structure; non-finite numbers are written as strings so the output remains valid JSON.
 
 The original message template is not repeated in `AdditionalFields`. Logging scopes are not captured by this file provider. It also performs no automatic redaction, so choose message values and exception details with that in mind.
 
-The provider uses a registered `TimeProvider` when one is available, or `TimeProvider.System` otherwise. This allows tests to control record timestamps and backup age checks.
+The provider uses a registered `TimeProvider` when one is available, or `TimeProvider.System` otherwise. This allows tests to control record timestamps and backup age checks. The C#, TypeScript, and Python record contract is described in [`docs/logging/cross-language-record-contract.md`](../docs/logging/cross-language-record-contract.md).
 
 ## Rotation and retention
 
@@ -297,6 +301,6 @@ NyssaAI provides sibling packages in Python ([`nyssa-ai-logging-py`](../nyssa-ai
 
 ## Package and licensing
 
-The package and assembly are both named `NyssaAI.Logging`. The registration extensions are in `NyssaAI.Logging.Configuration` and the span API is in `NyssaAI.Logging.Telemetry`. Its dependencies are Microsoft's logging, console logging, and dependency-injection abstractions packages.
+The package and assembly are both named `NyssaAI.Logging`. The registration extensions are in `NyssaAI.Logging.Configuration` and the span API is in `NyssaAI.Logging.Telemetry`. Its dependencies are Microsoft's logging, console logging, dependency-injection abstractions, and the vendor-neutral OpenTelemetry logging API; exporter packages remain application-owned.
 
 Licensed under the [Apache License, Version 2.0](../LICENSE.txt). See the repository's [licensing notice](../README.md#licensing) for details.

@@ -3,6 +3,7 @@
 // `-- extractNyssaRecord(pinoPayload, fallbackTimestamp)
 
 import { fromPinoLevel } from "../LogLevel.js";
+import { formatUtcTimestampMilliseconds } from "./formatUtcTimestampMilliseconds.js";
 import type { LogRecord } from "./LogRecord.js";
 
 const PINO_RESERVED_KEYS = new Set([
@@ -14,6 +15,7 @@ const PINO_RESERVED_KEYS = new Set([
   "category",
   "nyssaOperation",
   "nyssaException",
+  "nyssaExceptionMessage",
   "nyssaTimestamp"
 ]);
 
@@ -49,7 +51,7 @@ export function extractNyssaRecord(
     typeof pinoPayload["nyssaTimestamp"] === "string"
       ? pinoPayload["nyssaTimestamp"]
       : typeof pinoPayload["time"] === "number"
-        ? new Date(pinoPayload["time"]).toISOString()
+        ? formatUtcTimestampMilliseconds(new Date(pinoPayload["time"]))
         : fallbackTimestamp;
 
   const category =
@@ -64,6 +66,10 @@ export function extractNyssaRecord(
     typeof pinoPayload["nyssaException"] === "string"
       ? pinoPayload["nyssaException"]
       : null;
+  const exceptionMessage =
+    typeof pinoPayload["nyssaExceptionMessage"] === "string"
+      ? pinoPayload["nyssaExceptionMessage"]
+      : undefined;
 
   const additionalFields: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(pinoPayload)) {
@@ -82,6 +88,8 @@ export function extractNyssaRecord(
     Module: category,
     Operation: operation,
     Exception: exception,
-    AdditionalFields: additionalFields
+    AdditionalFields: additionalFields,
+    MessageTemplate: rawMsg,
+    ...(exceptionMessage === undefined ? {} : { ExceptionMessage: exceptionMessage })
   };
 }

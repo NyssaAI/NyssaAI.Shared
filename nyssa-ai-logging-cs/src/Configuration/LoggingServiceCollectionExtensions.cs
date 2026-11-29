@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry.Logs;
 
 namespace NyssaAI.Logging.Configuration;
 
@@ -20,8 +21,9 @@ public static class LoggingServiceCollectionExtensions
     /// The rotating JSON log file to write, or null for standard error only.
     /// </param>
     /// <param name="minimumLevel">The lowest level any destination emits.</param>
-    /// <param name="enableOtel">When true, enables OpenTelemetry W3C <see cref="System.Diagnostics.Activity"/> span sampling and correlation.</param>
+    /// <param name="enableOtel">When true, registers the OpenTelemetry logging provider and enables W3C span correlation. Configure exporters on the returned builder or through OpenTelemetry logger options.</param>
     /// <param name="packageLevels">Optional per-package / per-category minimum log levels.</param>
+    /// <param name="configureOtel">Optional OpenTelemetry logger options, including application-owned exporters. Requires <paramref name="enableOtel"/>.</param>
     /// <remarks>
     /// Standard error is always configured, so logging always has one destination that needs no
     /// filesystem. A named file is added alongside it, and a file that cannot be opened is reported
@@ -33,9 +35,14 @@ public static class LoggingServiceCollectionExtensions
         string? filePath = null,
         LogLevel minimumLevel = LogLevel.Information,
         bool enableOtel = false,
-        IReadOnlyDictionary<string, LogLevel>? packageLevels = null)
+        IReadOnlyDictionary<string, LogLevel>? packageLevels = null,
+        Action<OpenTelemetryLoggerOptions>? configureOtel = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        if (configureOtel is not null && !enableOtel)
+        {
+            throw new ArgumentException("OpenTelemetry options require enableOtel to be true.", nameof(configureOtel));
+        }
 
         ILoggingBuilder? result = null;
         services.AddLogging(builder =>
@@ -62,7 +69,7 @@ public static class LoggingServiceCollectionExtensions
 
             if (enableOtel)
             {
-                builder.WithOtel();
+                builder.WithOtel(configureOtel);
             }
         });
         return result!; // AddLogging invokes its configuration callback synchronously.
@@ -76,9 +83,10 @@ public static class LoggingServiceCollectionExtensions
     /// <param name="appName">Application name used in <c>{yyyy.MM.dd}-{appName}-log.json</c> (defaults to entry assembly name or <c>"application"</c>).</param>
     /// <param name="logDir">Directory for rotating JSON log files (defaults to <c>"./logs"</c>).</param>
     /// <param name="minimumLevel">Root minimum log level (defaults to <see cref="LogLevel.Information"/>).</param>
-    /// <param name="enableOtel">When true, enables OpenTelemetry W3C <see cref="System.Diagnostics.Activity"/> span sampling and correlation.</param>
+    /// <param name="enableOtel">When true, registers the OpenTelemetry logging provider and enables W3C span correlation. Configure exporters on the returned builder or through OpenTelemetry logger options.</param>
     /// <param name="packageLevels">Optional per-package / per-category minimum log levels.</param>
     /// <param name="console">When true, also echoes formatted records to standard output.</param>
+    /// <param name="configureOtel">Optional OpenTelemetry logger options, including application-owned exporters. Requires <paramref name="enableOtel"/>.</param>
     /// <returns>The logging builder for the supplied service collection.</returns>
     public static ILoggingBuilder ConfigureNyssaLogging(
         this IServiceCollection services,
@@ -87,9 +95,14 @@ public static class LoggingServiceCollectionExtensions
         LogLevel minimumLevel = LogLevel.Information,
         bool enableOtel = false,
         IReadOnlyDictionary<string, LogLevel>? packageLevels = null,
-        bool console = false)
+        bool console = false,
+        Action<OpenTelemetryLoggerOptions>? configureOtel = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        if (configureOtel is not null && !enableOtel)
+        {
+            throw new ArgumentException("OpenTelemetry options require enableOtel to be true.", nameof(configureOtel));
+        }
 
         var resolvedApp = SanitizeAppName(appName ?? DefaultAppName());
         var resolvedDir = string.IsNullOrWhiteSpace(logDir)
@@ -123,7 +136,7 @@ public static class LoggingServiceCollectionExtensions
 
             if (enableOtel)
             {
-                builder.WithOtel();
+                builder.WithOtel(configureOtel);
             }
         });
         return result!;

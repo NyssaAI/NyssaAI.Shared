@@ -53,7 +53,7 @@ internal sealed class JsonFileLogger : ILogger
 
             _logFile.WriteRecord(new LogRecord
             {
-                Timestamp = _timeProvider.GetUtcNow().UtcDateTime.ToString("O"),
+                Timestamp = UtcTimestampFormatter.FormatUtcTimestampMilliseconds(_timeProvider.GetUtcNow()),
                 Level = logLevel.ToString(),
                 Message = formatter(state, exception),
                 Module = _categoryName,

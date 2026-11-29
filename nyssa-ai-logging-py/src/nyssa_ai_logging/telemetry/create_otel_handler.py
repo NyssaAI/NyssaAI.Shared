@@ -5,8 +5,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
 import logging
+import math
+from collections.abc import Callable, Mapping
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from enum import Enum
 
 from opentelemetry import _logs as otel_logs
 from opentelemetry._logs import SeverityNumber
@@ -14,7 +19,11 @@ from opentelemetry.trace import TraceFlags
 
 from nyssa_ai_logging.file_logging.clock import Clock
 from nyssa_ai_logging.file_logging.extract_nyssa_record import extract_nyssa_record
+from nyssa_ai_logging.file_logging.format_utc_timestamp_milliseconds import (
+    format_utc_timestamp_milliseconds,
+)
 from nyssa_ai_logging.file_logging.log_record import LogRecord
+from nyssa_ai_logging.file_logging.log_record_serializer import sanitize_json_value
 from nyssa_ai_logging.file_logging.system_clock import SystemClock
 from nyssa_ai_logging.log_level import LogLevel, to_python_log_level
 
@@ -30,8 +39,24 @@ _SEVERITY_MAP: dict[str, SeverityNumber] = {
 
 def _to_otel_primitive(value: object) -> str | bool | int | float:
     """Coerce an attribute value to an OpenTelemetry-compatible scalar."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(sanitize_json_value(value))
     if isinstance(value, (str, bool, int, float)):
         return value
+    if isinstance(value, datetime):
+        return format_utc_timestamp_milliseconds(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.name
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (Mapping, list, tuple)):
+        return json.dumps(
+            sanitize_json_value(value),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
     return str(value)
 
 
@@ -62,15 +87,24 @@ def create_otel_handler(
                 span_id_int = int(span_id_hex, 16) if len(span_id_hex) == 16 else 0
 
                 attrs: dict[str, str | bool | int | float] = {
-                    "module": nyssa_record.Module,
+                    "code.namespace": nyssa_record.Module,
                 }
                 if nyssa_record.Operation:
-                    attrs["operation"] = nyssa_record.Operation
+                    attrs["event.name"] = nyssa_record.Operation
+                exception_message = nyssa_record.ExceptionMessage or nyssa_record.Exception
+                if exception_message:
+                    attrs["exception.message"] = exception_message
                 for k, v in nyssa_record.AdditionalFields.items():
-                    if v is not None:
+                    if k not in ("TraceId", "SpanId", "ParentSpanId") and v is not None:
                         attrs[k] = _to_otel_primitive(v)
 
-                now_ns = int(effective_clock.now().timestamp() * 1_000_000_000)
+                timestamp = datetime.fromisoformat(nyssa_record.Timestamp)
+                elapsed = timestamp.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
+                timestamp_ns = (
+                    (elapsed.days * 86_400 + elapsed.seconds) * 1_000_000_000
+                    + elapsed.microseconds * 1_000
+                )
+                observed_timestamp_ns = int(effective_clock.now().timestamp() * 1_000_000_000)
                 severity = _SEVERITY_MAP.get(nyssa_record.Level, SeverityNumber.INFO)
 
                 otel_logger = otel_logs.get_logger(nyssa_record.Module or "nyssa_ai_logging")
@@ -80,18 +114,18 @@ def create_otel_handler(
                     else TraceFlags(TraceFlags.DEFAULT)
                 )
                 otel_record = otel_logs.LogRecord(
-                    timestamp=now_ns,
-                    observed_timestamp=now_ns,
+                    timestamp=timestamp_ns,
+                    observed_timestamp=observed_timestamp_ns,
                     trace_id=trace_id_int,
                     span_id=span_id_int,
                     trace_flags=trace_flags,
                     severity_text=nyssa_record.Level,
                     severity_number=severity,
-                    body=nyssa_record.Message,
+                    body=nyssa_record.MessageTemplate or nyssa_record.Message,
                     attributes=attrs,
                 )
                 otel_logger.emit(otel_record)
-            except BaseException:
-                pass
+            except Exception:  # noqa: BLE001 - telemetry failures must not change application logging.
+                self.handleError(record)
 
     return _OtelLoggingHandler()

@@ -5,14 +5,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from enum import Enum
 import logging
 import re
 import traceback
+from collections.abc import Mapping
+from enum import Enum
 from typing import Final
 
 from nyssa_ai_logging.file_logging.clock import Clock
+from nyssa_ai_logging.file_logging.format_utc_timestamp_milliseconds import (
+    format_utc_timestamp_milliseconds,
+)
 from nyssa_ai_logging.file_logging.log_record import LogRecord
 from nyssa_ai_logging.file_logging.system_clock import SystemClock
 from nyssa_ai_logging.log_level import from_python_log_level
@@ -132,6 +135,21 @@ def _extract_exception(record: logging.LogRecord) -> str | None:
     return None
 
 
+def _extract_exception_message(record: logging.LogRecord) -> str | None:
+    """Extract the concise exception message separately from its full JSONL traceback."""
+    if record.exc_info and isinstance(record.exc_info[1], BaseException):
+        return str(record.exc_info[1])
+
+    extra_error = record.__dict__.get("error")
+    if isinstance(extra_error, BaseException):
+        return str(extra_error)
+
+    if record.exc_text:
+        return str(record.exc_text).strip().splitlines()[0]
+
+    return None
+
+
 def extract_nyssa_record(
     record: logging.LogRecord,
     clock: Clock | None = None,
@@ -190,11 +208,13 @@ def extract_nyssa_record(
     operation = str(raw_op) if isinstance(raw_op, str) and raw_op else span_operation
 
     return LogRecord(
-        Timestamp=effective_clock.now().isoformat(),
+        Timestamp=format_utc_timestamp_milliseconds(effective_clock.now()),
         Level=from_python_log_level(record.levelno),
         Message=formatted_message,
         Module=record.name,
         Operation=operation,
         Exception=_extract_exception(record),
         AdditionalFields=fields,
+        MessageTemplate=raw_msg,
+        ExceptionMessage=_extract_exception_message(record),
     )

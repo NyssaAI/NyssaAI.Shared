@@ -60,6 +60,6 @@ def test_serializer_various_field_types_preserves_types_safely() -> None:
     fields = parsed["AdditionalFields"]
 
     assert fields["timeout_ms"] == 5000
-    assert fields["attempt_date"] == now.isoformat()
+    assert fields["attempt_date"] == "2026-10-13T12:00:00.000Z"
     assert fields["inner_error"] == "database unavailable"
     assert fields["metadata"]["host"] == "localhost"

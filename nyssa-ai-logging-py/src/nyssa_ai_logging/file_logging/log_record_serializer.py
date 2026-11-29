@@ -1,21 +1,26 @@
 # Responsibility: Serialize LogRecord instances to single UTF-8 JSON lines conforming to Nyssa schema.
 # Public interface:
-# `-- LogRecordSerializer
-#     `-- serialize(record)
+# +-- LogRecordSerializer
+# |   `-- serialize(record)
+# `-- sanitize_json_value(value, ancestors)
 """Serialization of LogRecord to JSON strings."""
 
 from __future__ import annotations
 
+import json
+import math
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-import json
-import math
 
+from nyssa_ai_logging.file_logging.format_utc_timestamp_milliseconds import (
+    format_utc_timestamp_milliseconds,
+)
 from nyssa_ai_logging.file_logging.log_record import LogRecord
 
 
-def _sanitize_field_value(value: object) -> object:
+def sanitize_json_value(value: object, ancestors: set[int] | None = None) -> object:
     """Sanitize individual additional field values for JSON compliance."""
     if value is None:
         return None
@@ -26,19 +31,56 @@ def _sanitize_field_value(value: object) -> object:
     if isinstance(value, int):
         return value
     if isinstance(value, Decimal):
-        return float(value) if value.is_finite() else str(value)
+        if not value.is_finite():
+            return _format_non_finite_decimal(value)
+        number = float(value)
+        return number if math.isfinite(number) else str(value)
     if isinstance(value, float):
-        return value if math.isfinite(value) else str(value)
-    if isinstance(value, (datetime, date)):
+        return value if math.isfinite(value) else _format_non_finite_float(value)
+    if isinstance(value, datetime):
+        return format_utc_timestamp_milliseconds(value)
+    if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, BaseException):
         return str(value)
-    if isinstance(value, (dict, list, tuple)):
-        try:
-            return json.loads(json.dumps(value, default=str))
-        except (TypeError, ValueError):
+    if isinstance(value, (Mapping, list, tuple)):
+        seen = ancestors if ancestors is not None else set()
+        identity = id(value)
+        if identity in seen:
             return str(value)
+        seen.add(identity)
+        try:
+            if isinstance(value, Mapping):
+                return {
+                    _json_object_key(key): sanitize_json_value(nested, seen)
+                    for key, nested in value.items()
+                }
+            return [sanitize_json_value(nested, seen) for nested in value]
+        finally:
+            seen.remove(identity)
     return str(value)
+
+
+def _json_object_key(key: object) -> str:
+    if isinstance(key, str):
+        return key
+    if key is None:
+        return "null"
+    if isinstance(key, bool):
+        return "true" if key else "false"
+    return str(key)
+
+
+def _format_non_finite_float(value: float) -> str:
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def _format_non_finite_decimal(value: Decimal) -> str:
+    if value.is_nan():
+        return "NaN"
+    return "-Infinity" if value.is_signed() else "Infinity"
 
 
 class LogRecordSerializer:
@@ -48,7 +90,7 @@ class LogRecordSerializer:
     def serialize(record: LogRecord) -> str:
         """Serialize a LogRecord into a single JSON line without newlines."""
         sanitized_fields: dict[str, object] = {
-            k: _sanitize_field_value(v) for k, v in record.AdditionalFields.items()
+            k: sanitize_json_value(v) for k, v in record.AdditionalFields.items()
         }
 
         payload: dict[str, object] = {

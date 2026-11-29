@@ -48,6 +48,77 @@ public sealed class JsonFileLoggerProviderTests
     }
 
     [Fact]
+    public void CreateLogger_WritesCanonicalUtcMillisecondTimestampAndStructuredJsonValues()
+    {
+        using var log = new TempLogPath();
+        var clock = new FixedClock(new DateTimeOffset(2026, 11, 29, 15, 52, 27, 629, TimeSpan.Zero));
+        var provider = Assert.IsType<JsonFileLoggerProvider>(
+            JsonFileLoggerProvider.TryCreate(log.LogPath, clock, out var error)
+        );
+        Assert.Null(error);
+
+        var state = new KeyValuePair<string, object>[]
+        {
+            new("OrderId", 1042),
+            new("Details", new Dictionary<string, object>
+            {
+                ["currency"] = "USD",
+                ["approved"] = true,
+                ["occurredAt"] = new DateTimeOffset(2026, 11, 29, 17, 52, 27, 629, TimeSpan.FromHours(2)),
+                ["ratio"] = double.PositiveInfinity,
+            }),
+            new("Items", new[] { 1, 2, 3 }),
+            new("LineItems", new[] { new Dictionary<string, object> { ["sku"] = "SKU-1", ["quantity"] = 2 } }),
+            new("OccurredAt", new DateTimeOffset(2026, 11, 29, 17, 52, 27, 629, TimeSpan.FromHours(2))),
+            new("NotFinite", double.NaN),
+            new("{OriginalFormat}", "Order {OrderId} placed"),
+        };
+
+        using (provider)
+        {
+            provider.CreateLogger("checkout.service").Log(
+                LogLevel.Information,
+                new EventId(7, "OrderAccepted"),
+                state,
+                null,
+                static (_, _) => "Order 1042 placed"
+            );
+        }
+
+        var line = File.ReadAllText(log.LogPath).Trim();
+        using var document = JsonDocument.Parse(line);
+        var record = document.RootElement;
+        Assert.Equal(
+            new[] { "Timestamp", "Level", "Message", "Module", "Operation", "Exception", "AdditionalFields" },
+            record.EnumerateObject().Select(property => property.Name).ToArray()
+        );
+        Assert.Equal("Information", record.GetProperty("Level").GetString());
+        Assert.Equal("Order 1042 placed", record.GetProperty("Message").GetString());
+        Assert.Equal("checkout.service", record.GetProperty("Module").GetString());
+        Assert.Equal("OrderAccepted", record.GetProperty("Operation").GetString());
+        Assert.Equal(JsonValueKind.Null, record.GetProperty("Exception").ValueKind);
+
+        var fields = record.GetProperty("AdditionalFields");
+        Assert.Equal(1042, fields.GetProperty("OrderId").GetInt32());
+        Assert.Equal(JsonValueKind.Object, fields.GetProperty("Details").ValueKind);
+        Assert.Equal("USD", fields.GetProperty("Details").GetProperty("currency").GetString());
+        Assert.True(fields.GetProperty("Details").GetProperty("approved").GetBoolean());
+        Assert.Equal(
+            "2026-11-29T15:52:27.629Z",
+            fields.GetProperty("Details").GetProperty("occurredAt").GetString()
+        );
+        Assert.Equal("Infinity", fields.GetProperty("Details").GetProperty("ratio").GetString());
+        Assert.Equal(JsonValueKind.Array, fields.GetProperty("Items").ValueKind);
+        Assert.Equal(new[] { 1, 2, 3 }, fields.GetProperty("Items").EnumerateArray().Select(value => value.GetInt32()));
+        var lineItem = Assert.Single(fields.GetProperty("LineItems").EnumerateArray());
+        Assert.Equal("SKU-1", lineItem.GetProperty("sku").GetString());
+        Assert.Equal(2, lineItem.GetProperty("quantity").GetInt32());
+        Assert.Equal("2026-11-29T15:52:27.629Z", fields.GetProperty("OccurredAt").GetString());
+        Assert.Equal("NaN", fields.GetProperty("NotFinite").GetString());
+        Assert.Equal("2026-11-29T15:52:27.629Z", record.GetProperty("Timestamp").GetString());
+    }
+
+    [Fact]
     public void CreateLogger_TakesTheModuleFromTheCategoryTheFactorySupplies()
     {
         // The category is Microsoft's, not a consumer name this package was told: a typed logger

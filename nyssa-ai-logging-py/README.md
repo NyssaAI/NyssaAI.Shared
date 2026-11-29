@@ -49,7 +49,7 @@ The log file contains one complete JSON object per line matching the cross-langu
 
 ```json
 {
-  "Timestamp": "2026-10-12T14:23:45.123456+00:00",
+  "Timestamp": "2026-10-12T14:23:45.123Z",
   "Level": "Information",
   "Message": "Order 1042 placed",
   "Module": "orders.service",
@@ -63,6 +63,12 @@ The log file contains one complete JSON object per line matching the cross-langu
   }
 }
 ```
+
+The C#, TypeScript, and Python record contract is described in
+[`docs/logging/cross-language-record-contract.md`](../docs/logging/cross-language-record-contract.md).
+The OpenTelemetry bridge uses the original message template as `body`, maps `Operation` to
+`event.name`, and stores trace/span identifiers in the record context. The application configures
+its OpenTelemetry SDK/exporter; this package does not select a vendor.
 
 ## Rotation and retention
 

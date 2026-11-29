@@ -3,8 +3,9 @@
 // `-- SpanScope
 //     +-- attributes
 //     +-- end(error)
+//     +-- isRecording
 //     +-- name
-//     +-- new(name, attributes, operation, otelSpan, restoreContext, parentSpan)
+//     +-- new(name, attributes, operation, otelSpan, restoreContext, parentSpan, isRecording)
 //     +-- operation
 //     +-- parentSpanId
 //     +-- recordException(error)
@@ -31,6 +32,7 @@ function coerceOtelAttribute(value: unknown): string | number | boolean {
  */
 export class SpanScope {
   public readonly name: string;
+  public readonly isRecording: boolean;
   private readonly attrs: Record<string, unknown>;
   private readonly op: string;
   private readonly otelSpan: OtelSpan | null;
@@ -46,13 +48,22 @@ export class SpanScope {
     operation?: string,
     otelSpan?: OtelSpan | null,
     restoreContext?: (() => void) | null,
-    parentSpan?: SpanScope | null
+    parentSpan?: SpanScope | null,
+    isRecording = true
   ) {
     this.name = name;
+    this.isRecording = isRecording;
     this.attrs = attributes ? { ...attributes } : {};
     this.op = operation ?? name;
-    this.otelSpan = otelSpan ?? null;
+    this.otelSpan = isRecording ? (otelSpan ?? null) : null;
     this.restoreContext = restoreContext ?? null;
+
+    if (!isRecording) {
+      this.localTraceId = "";
+      this.localSpanId = "";
+      this.localParentSpanId = null;
+      return;
+    }
 
     let resolvedTraceId = "";
     let resolvedSpanId = "";
@@ -68,9 +79,9 @@ export class SpanScope {
 
     this.localTraceId =
       resolvedTraceId ||
-      (parentSpan ? parentSpan.traceId : crypto.randomBytes(16).toString("hex"));
+      (parentSpan && parentSpan.traceId ? parentSpan.traceId : crypto.randomBytes(16).toString("hex"));
     this.localSpanId = resolvedSpanId || crypto.randomBytes(8).toString("hex");
-    this.localParentSpanId = parentSpan ? parentSpan.spanId : null;
+    this.localParentSpanId = parentSpan && parentSpan.spanId ? parentSpan.spanId : null;
 
     if (this.otelSpan !== null && attributes) {
       for (const [k, v] of Object.entries(attributes)) {

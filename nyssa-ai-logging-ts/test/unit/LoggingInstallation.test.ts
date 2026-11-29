@@ -5,7 +5,7 @@ import { configureNyssaLogging } from "../../src/configuration/configureNyssaLog
 import { createNyssaLogging } from "../../src/configuration/createNyssaLogging.js";
 import { LoggingBuilder } from "../../src/configuration/LoggingBuilder.js";
 import { getLogger } from "../../src/getLogger.js";
-import { startSpan } from "../../src/telemetry/startSpan.js";
+import { isOtelEnabled, startSpan } from "../../src/telemetry/startSpan.js";
 import { TempLogWorkspace } from "./helpers/TempLogWorkspace.js";
 import { StderrCapture } from "./helpers/StderrCapture.js";
 import { StdoutCapture } from "./helpers/StdoutCapture.js";
@@ -107,6 +107,39 @@ describe("LoggingInstallation", () => {
       expect(second.AdditionalFields["Gateway"]).toBe("Stripe");
       expect(second.AdditionalFields["TraceId"]).toBe(first.AdditionalFields["TraceId"]);
       expect(second.AdditionalFields["ParentSpanId"]).toBe(first.AdditionalFields["SpanId"]);
+    } finally {
+      stderr.dispose();
+      workspace.dispose();
+    }
+  });
+
+  it("configureNyssaLogging_otelOffByDefault_doesNotCreateSpansOrEnrichLogsWithTraceIds", async () => {
+    const workspace = new TempLogWorkspace();
+    const stderr = new StderrCapture();
+    try {
+      const logging = configureNyssaLogging({
+        filePath: workspace.logPath,
+        minimumLevel: "Information"
+      });
+      expect(isOtelEnabled()).toBe(false);
+      const logger = getLogger("billing.checkout");
+
+      await startSpan("checkout-order", { OrderId: 1042 }, "OrderCheckout", async span => {
+        expect(span.isRecording).toBe(false);
+        expect(span.traceId).toBe("");
+        expect(span.spanId).toBe("");
+        logger.info("Validating cart without OTel");
+      });
+
+      logging.dispose();
+
+      const records = workspace.readRecords();
+      expect(records).toHaveLength(1);
+      const first = records[0]!;
+      expect(first.Message).toBe("Validating cart without OTel");
+      expect(first.Operation).toBe("");
+      expect(first.AdditionalFields["TraceId"]).toBeUndefined();
+      expect(first.AdditionalFields["SpanId"]).toBeUndefined();
     } finally {
       stderr.dispose();
       workspace.dispose();

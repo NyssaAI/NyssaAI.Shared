@@ -3,8 +3,10 @@
 // `-- LogRecord
 //     +-- AdditionalFields
 //     +-- Exception
+//     +-- ExceptionMessage
 //     +-- Level
 //     +-- Message
+//     +-- MessageTemplate
 //     +-- Module
 //     +-- Operation
 //     `-- Timestamp
@@ -17,4 +19,6 @@ export interface LogRecord {
   readonly Operation: string;
   readonly Exception: string | null;
   readonly AdditionalFields: Readonly<Record<string, unknown>>;
+  readonly ExceptionMessage?: string | null;
+  readonly MessageTemplate?: string;
 }
