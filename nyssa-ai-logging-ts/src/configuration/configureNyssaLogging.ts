@@ -7,6 +7,7 @@ import type { NyssaLoggingOptions } from "./NyssaLoggingOptions.js";
 import { LoggingBuilder } from "./LoggingBuilder.js";
 import { setActiveLoggingBuilder } from "../getLogger.js";
 import { parseLogLevel } from "../LogLevel.js";
+import { setOtelEnabled } from "../telemetry/startSpan.js";
 
 function sanitizeAppName(rawName: string | undefined): string {
   const trimmed = (rawName ?? "").trim();
@@ -77,6 +78,8 @@ export function configureNyssaLogging(options?: NyssaLoggingOptions): LoggingBui
 
   if (opts.enableOtel === true) {
     builder.withOtel();
+  } else {
+    setOtelEnabled(false);
   }
 
   return setActiveLoggingBuilder(builder);

@@ -6,10 +6,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NyssaAI.Logging.ConsoleLogging;
 using NyssaAI.Logging.FileLogging;
 using NyssaAI.Logging.Telemetry;
+using OpenTelemetry.Logs;
 
 namespace NyssaAI.Logging.Configuration;
 
-/// <summary>Adds file, standard error, standard output, per-package filters, and OpenTelemetry span support to Microsoft logging.</summary>
+/// <summary>Adds Nyssa destinations, filters, and provider-neutral OpenTelemetry logging to Microsoft logging.</summary>
 /// <remarks>
 /// An application configures logging with <c>AddLogging</c> and injects <see cref="ILogger{TCategoryName}"/>, and
 /// this package supplies destinations for it to write to.
@@ -48,14 +49,22 @@ public static class LoggingBuilderExtensions
         return builder.AddFilter(packagePrefix.Trim(), level);
     }
 
-    /// <summary>Enables OpenTelemetry W3C <see cref="System.Diagnostics.Activity"/> span sampling and correlation for Nyssa logs.</summary>
+    /// <summary>Registers OpenTelemetry log export with Nyssa record conventions and W3C span correlation.</summary>
     /// <param name="builder">The logging builder to configure.</param>
+    /// <param name="configure">Optional OpenTelemetry logger configuration, including application-owned exporters.</param>
     /// <returns>The same builder for further logging setup.</returns>
-    public static ILoggingBuilder WithOtel(this ILoggingBuilder builder)
+    public static ILoggingBuilder WithOtel(
+        this ILoggingBuilder builder,
+        Action<OpenTelemetryLoggerOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         NyssaTelemetry.EnsureListenerRegistered();
-        return builder;
+        return builder.AddOpenTelemetry(options =>
+        {
+            options.ParseStateValues = true;
+            options.AddProcessor(new NyssaOtelLogRecordProcessor());
+            configure?.Invoke(options);
+        });
     }
 
     /// <summary>Starts a correlated OpenTelemetry / <see cref="System.Diagnostics.Activity"/> span.</summary>

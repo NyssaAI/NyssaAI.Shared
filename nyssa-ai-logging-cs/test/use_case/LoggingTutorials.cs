@@ -113,7 +113,7 @@ public sealed class LoggingTutorials
         using (var stderr = new StderrCapture())
         using (var workspace = new LogWorkspace())
         {
-            var records = new List<LogRecord>();
+            var records = new List<OpenTelemetry.Logs.LogRecord>();
             var services = new ServiceCollection();
             services
                 .AddNyssaLogging()
@@ -132,6 +132,7 @@ public sealed class LoggingTutorials
             Assert.Contains("Order 1042 placed", stderr.Text, StringComparison.Ordinal);
             var telemetry = Assert.Single(records);
             Assert.Equal("Order {OrderId} placed", telemetry.Body);
+            Assert.Equal(typeof(LoggingTutorials).FullName, telemetry.CategoryName);
             Assert.Contains(telemetry.Attributes!, field => field.Key == "OrderId" && Equals(field.Value, 1042));
             var file = Assert.Single(
                 Directory.GetFiles(
@@ -144,6 +145,76 @@ public sealed class LoggingTutorials
                 Assert.Equal("Order 1042 placed", json.RootElement.GetProperty("Message").GetString());
             }
         }
+    }
+
+    /// <summary>Configure Nyssa's provider-neutral OpenTelemetry logging path with an application exporter.</summary>
+    [Fact]
+    public void AddNyssaLogging_WithOtelEnabled_ExportsStructuredLogs()
+    {
+        using var stderr = new StderrCapture();
+        var records = new List<OpenTelemetry.Logs.LogRecord>();
+        var services = new ServiceCollection();
+
+        services.AddNyssaLogging(
+            enableOtel: true,
+            configureOtel: options => options.AddInMemoryExporter(records)
+        );
+
+        using (var provider = ServiceContainer.BuildValidated(services))
+        {
+            provider
+                .Services.GetRequiredService<ILogger<LoggingTutorials>>()
+                .LogError(
+                    new EventId(42, "OrderAccepted"),
+                    new InvalidOperationException("payment declined"),
+                    "Order {OrderId} placed with {Details}",
+                    1042,
+                    new Dictionary<string, object>
+                    {
+                        ["currency"] = "USD",
+                        ["approved"] = true,
+                        ["occurredAt"] = new DateTimeOffset(
+                            2026,
+                            11,
+                            29,
+                            17,
+                            52,
+                            27,
+                            629,
+                            TimeSpan.FromHours(2)
+                        ),
+                        ["ratio"] = double.PositiveInfinity,
+                    }
+                );
+        }
+
+        var telemetry = Assert.Single(records);
+        Assert.Equal("Order {OrderId} placed with {Details}", telemetry.Body);
+        Assert.Contains(telemetry.Attributes!, field => field.Key == "OrderId" && Equals(field.Value, 1042));
+        Assert.Contains(
+            telemetry.Attributes!,
+            field => field.Key == "Details"
+                && Equals(
+                    field.Value,
+                    "{\"currency\":\"USD\",\"approved\":true,\"occurredAt\":\"2026-11-29T15:52:27.629Z\",\"ratio\":\"Infinity\"}"
+                )
+        );
+        Assert.Contains(
+            telemetry.Attributes!,
+            field => field.Key == "code.namespace" && Equals(field.Value, typeof(LoggingTutorials).FullName)
+        );
+        Assert.Contains(
+            telemetry.Attributes!,
+            field => field.Key == "event.name" && Equals(field.Value, "OrderAccepted")
+        );
+        Assert.DoesNotContain(telemetry.Attributes!, field => field.Key == "{OriginalFormat}");
+        Assert.Contains(
+            telemetry.Attributes!,
+            field => field.Key == "exception.message" && Equals(field.Value, "payment declined")
+        );
+        Assert.Equal(typeof(LoggingTutorials).FullName, telemetry.CategoryName);
+        Assert.Equal(DateTimeKind.Utc, telemetry.Timestamp.Kind);
+        Assert.Equal(0, telemetry.Timestamp.Ticks % TimeSpan.TicksPerMillisecond);
     }
 
     /// <summary>Log a message whose values become searchable fields instead of text.

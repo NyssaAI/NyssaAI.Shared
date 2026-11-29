@@ -17,8 +17,10 @@
 // +-- getLogger
 // +-- index
 // +-- isLogLevelEnabled
+// +-- isOtelEnabled
 // +-- parseLogLevel
 // +-- setActiveLoggingBuilder
+// +-- setOtelEnabled
 // +-- startSpan
 // +-- toPinoLevelName
 // `-- toPinoLevelNumber
@@ -48,6 +50,8 @@ import { OtelLogBridge as OtelLogBridgeClass } from "./telemetry/OtelLogBridge.j
 import { SpanScope as SpanScopeClass } from "./telemetry/SpanScope.js";
 import {
   getActiveSpan as getActiveSpanFn,
+  isOtelEnabled as isOtelEnabledFn,
+  setOtelEnabled as setOtelEnabledFn,
   startSpan as startSpanFn
 } from "./telemetry/startSpan.js";
 
@@ -74,6 +78,12 @@ export const startSpan = startSpanFn;
 
 /** Return the currently active SpanScope in the current async execution context, if any. */
 export const getActiveSpan = getActiveSpanFn;
+
+/** Return true when OpenTelemetry integration is enabled. */
+export const isOtelEnabled = isOtelEnabledFn;
+
+/** Enable or disable OpenTelemetry span creation and log correlation. */
+export const setOtelEnabled = setOtelEnabledFn;
 
 /** Active OpenTelemetry span scope class. */
 export const SpanScope = SpanScopeClass;

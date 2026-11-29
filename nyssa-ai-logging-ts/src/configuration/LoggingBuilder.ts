@@ -34,12 +34,14 @@ import {
 import type { Clock } from "../fileLogging/Clock.js";
 import { SystemClock } from "../fileLogging/SystemClock.js";
 import { extractNyssaRecord } from "../fileLogging/extractNyssaRecord.js";
+import { formatUtcTimestampMilliseconds } from "../fileLogging/formatUtcTimestampMilliseconds.js";
 import { LogFile } from "../fileLogging/LogFile.js";
 import type { LogRecord } from "../fileLogging/LogRecord.js";
+import { sanitizeJsonFields } from "../fileLogging/sanitizeJsonValue.js";
 import { StderrDiagnostics } from "../fileLogging/StderrDiagnostics.js";
 import { OtelLogBridge } from "../telemetry/OtelLogBridge.js";
 import type { SpanScope } from "../telemetry/SpanScope.js";
-import { startSpan as startGlobalSpan } from "../telemetry/startSpan.js";
+import { setOtelEnabled, startSpan as startGlobalSpan } from "../telemetry/startSpan.js";
 import {
   enrichWithActiveSpan,
   normalizeErrorArgs,
@@ -151,6 +153,7 @@ export class LoggingBuilder {
 
   /** Enable OpenTelemetry log bridging into the global or supplied `LoggerProvider`. */
   public withOtel(minimumLevel?: LogLevel | string, loggerProvider?: OtelLoggerProvider): this {
+    setOtelEnabled(true);
     const resolvedMin = minimumLevel !== undefined ? parseLogLevel(String(minimumLevel)) : "Trace";
     this.otelBridgeMinLevel = minimumLevel !== undefined ? parseLogLevel(String(minimumLevel)) : null;
     this.otelBridge = new OtelLogBridge(resolvedMin, loggerProvider);
@@ -212,7 +215,14 @@ export class LoggingBuilder {
     ): void => {
       if (!this.isLevelEnabled(categoryName, level)) return;
       const { message, fields } = normalizeNormalArgs(messageOrFields, fieldsOrMessage);
-      const enriched = enrichWithActiveSpan(fields, operation, null, this.clock.now().toISOString());
+      const enriched = sanitizeJsonFields(
+        enrichWithActiveSpan(
+          fields,
+          operation,
+          null,
+          formatUtcTimestampMilliseconds(this.clock.now())
+        )
+      );
       const pinoMethod = toPinoLevelName(level) as "trace" | "debug" | "info" | "warn" | "error" | "fatal";
       pinoChild[pinoMethod](enriched, message);
       for (const legacy of legacyLoggers) {
@@ -232,7 +242,14 @@ export class LoggingBuilder {
     ): void => {
       if (!this.isLevelEnabled(categoryName, level)) return;
       const { message, error, resolvedFields } = normalizeErrorArgs(messageOrFields, errorOrMessage, fields);
-      const enriched = enrichWithActiveSpan(resolvedFields, operation, error, this.clock.now().toISOString());
+      const enriched = sanitizeJsonFields(
+        enrichWithActiveSpan(
+          resolvedFields,
+          operation,
+          error,
+          formatUtcTimestampMilliseconds(this.clock.now())
+        )
+      );
       pinoChild[level === "Critical" ? "fatal" : "error"](enriched, message);
       for (const legacy of legacyLoggers) {
         if (level === "Critical") legacy.critical(message, error, resolvedFields, operation);
@@ -258,7 +275,7 @@ export class LoggingBuilder {
     if (this.disposed) return;
     try {
       const parsed = JSON.parse(rawLine) as Record<string, unknown>;
-      const record = extractNyssaRecord(parsed, this.clock.now().toISOString());
+      const record = extractNyssaRecord(parsed, formatUtcTimestampMilliseconds(this.clock.now()));
       const recordLevel = parseLogLevel(record.Level);
       if (!this.isLevelEnabled(record.Module, recordLevel)) return;
 
@@ -293,7 +310,10 @@ export class LoggingBuilder {
     this.disposed = true;
     for (const fileEntry of this.fileSinks) fileEntry.logFile.dispose();
     for (const provider of this.providers) provider.dispose();
-    if (this.otelBridge !== null) this.otelBridge.dispose();
+    if (this.otelBridge !== null) {
+      this.otelBridge.dispose();
+      setOtelEnabled(false);
+    }
   }
 
   private addFileDestination(destination: string, minimumLevel?: LogLevel | string): this {

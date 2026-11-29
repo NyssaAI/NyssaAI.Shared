@@ -5,6 +5,7 @@
 import type { Clock } from "../fileLogging/Clock.js";
 import type { LogLevel } from "../LogLevel.js";
 import { setActiveLoggingBuilder } from "../getLogger.js";
+import { setOtelEnabled } from "../telemetry/startSpan.js";
 import { LoggingBuilder } from "./LoggingBuilder.js";
 
 export function createNyssaLogging(
@@ -12,6 +13,7 @@ export function createNyssaLogging(
   minimumLevel: LogLevel = "Information",
   clock?: Clock
 ): LoggingBuilder {
+  setOtelEnabled(false);
   const builder = new LoggingBuilder(minimumLevel, clock);
   builder.withStdErr(minimumLevel);
   if (filePath) {

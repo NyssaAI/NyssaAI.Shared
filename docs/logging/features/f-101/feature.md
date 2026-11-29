@@ -8,7 +8,7 @@ status: complete
 
 ## Summary
 
-Exposes the package's entire public API surface (`LoggingServiceCollectionExtensions` and `LoggingBuilderExtensions` in `NyssaAI.Logging.Configuration`), enabling one-call `IServiceCollection` setup (`AddNyssaLogging`) and fluent `ILoggingBuilder` chaining (`WithStdErr`, `WithConsole`, `WithRotatingJsonLog`, `AddNyssaJsonFile`) alongside external providers like OpenTelemetry without duplicate output or console option clobbering.
+Exposes unified one-call logging setup (`AddNyssaLogging` in .NET, `configureNyssaLogging` in TypeScript/Node.js, `configure_nyssa_logging` in Python) and fluent builder chaining (`WithStdErr`, `WithConsole`, `WithRotatingJsonLog`, `AddNyssaJsonFile`, `setPackageLevel` / `set_package_level`) alongside opt-in OpenTelemetry (`F-302`) without duplicate output or console option clobbering.
 
 ## User Need
 
@@ -27,7 +27,8 @@ Exposes the package's entire public API surface (`LoggingServiceCollectionExtens
 - Implementing `ILoggingBuilder.WithConsole()` via `ConsoleOutputLoggerProvider` (`[ProviderAlias("NyssaConsole")]`) registered with `TryAddEnumerable` and isolated `ConsoleLoggerOptions` (`LogToStandardErrorThreshold = LogLevel.None`) so `stdout` and `stderr` can both be active simultaneously without option clobbering or duplicate lines.
 - Implementing `ILoggingBuilder.WithRotatingJsonLog(filePath, minimumLevel = null)` to resolve the directory (defaulting bare filenames to `Directory.GetCurrentDirectory()`), prepend the opening UTC date (`yyyy.MM.dd-<fileName>`) from `TimeProvider`, and register a `JsonFileLoggerProvider` instance.
 - Implementing `ILoggingBuilder.AddNyssaJsonFile(filePath, minimumLevel = null)` to register an exact-path `JsonFileLoggerProvider` instance (supporting multiple independent file registrations with distinct `minimumLevel` thresholds).
-- Enforcing fail-fast argument validation (`ArgumentNullException` for null `services`/`builder`, `ArgumentException` for null/whitespace `filePath` or a path with no file name in `WithRotatingJsonLog`) and pinning the exported public type inventory to `LoggingBuilderExtensions` and `LoggingServiceCollectionExtensions` (`SourceRootContractOptOut`).
+- Providing cross-language parity via `configureNyssaLogging` / `NyssaLoggingOptions` (TypeScript/Node.js) and `configure_nyssa_logging` (Python) with per-package minimum level overrides (`setPackageLevel` / `set_package_level`).
+- Enforcing fail-fast argument validation (`ArgumentNullException` for null `services`/`builder`, `ArgumentException` for null/whitespace `filePath` or a path with no file name in `WithRotatingJsonLog`). Telemetry span and OpenTelemetry bridge APIs (`NyssaTelemetry`, `SpanScope`, `startSpan`, `withOtel`) are owned by `F-302`.
 
 ## Out of Scope
 

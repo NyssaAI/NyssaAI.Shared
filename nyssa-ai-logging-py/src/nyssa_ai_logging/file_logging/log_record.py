@@ -3,8 +3,10 @@
 # `-- LogRecord
 #     +-- AdditionalFields
 #     +-- Exception
+#     +-- ExceptionMessage
 #     +-- Level
 #     +-- Message
+#     +-- MessageTemplate
 #     +-- Module
 #     +-- Operation
 #     `-- Timestamp
@@ -27,3 +29,5 @@ class LogRecord:
     Operation: str
     Exception: str | None
     AdditionalFields: Mapping[str, object] = field(default_factory=dict)
+    MessageTemplate: str | None = None
+    ExceptionMessage: str | None = None

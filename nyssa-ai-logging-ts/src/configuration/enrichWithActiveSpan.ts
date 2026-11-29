@@ -5,7 +5,7 @@
 // `-- normalizeNormalArgs(messageOrFields, fieldsOrMessage)
 
 import { trace, type SpanContext } from "@opentelemetry/api";
-import { getActiveSpan } from "../telemetry/startSpan.js";
+import { getActiveSpan, isOtelEnabled } from "../telemetry/startSpan.js";
 
 const INVALID_TRACE_ID = "00000000000000000000000000000000";
 const INVALID_SPAN_ID = "0000000000000000";
@@ -18,6 +18,13 @@ function formatErrorText(error: unknown): string | null {
     return error.stack ?? error.message;
   }
   return String(error);
+}
+
+function formatErrorMessage(error: unknown): string | null {
+  if (error === undefined || error === null) {
+    return null;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** Normalize Nyssa `(message, fields)` and Pino `(fields, message)` arguments for non-error levels. */
@@ -86,7 +93,7 @@ export function enrichWithActiveSpan(
     if (activeSpan.parentSpanId !== null) {
       merged["ParentSpanId"] = activeSpan.parentSpanId;
     }
-  } else {
+  } else if (isOtelEnabled()) {
     const otelSpan = trace.getActiveSpan();
     const ctx: SpanContext | undefined = otelSpan?.spanContext();
     if (
@@ -118,6 +125,7 @@ export function enrichWithActiveSpan(
   const formattedError = formatErrorText(error);
   if (formattedError !== null) {
     merged["nyssaException"] = formattedError;
+    merged["nyssaExceptionMessage"] = formatErrorMessage(error);
   }
 
   return merged;
