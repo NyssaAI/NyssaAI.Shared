@@ -119,7 +119,7 @@ class ConfigurationLog:
             "level": level,
             "event": event,
             "service": "nyssa-ai-configuration",
-            "version": "0.10.0",
+            "version": "0.10.1",
             "correlation_id": correlation_id,
             "operation": operation,
             "outcome": outcome,
