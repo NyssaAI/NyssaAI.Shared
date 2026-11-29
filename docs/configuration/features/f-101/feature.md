@@ -1,14 +1,14 @@
 ---
 id: F-101
 phase: 1
-status: planned
+status: complete
 ---
 
 # F-101 Namespace Document Store & Core Value Operations
 
 ## Summary
 
-Persists per-namespace JSON documents (`<configurationDirectory>/<namespace>.json`) and implements core key-value operations (`GetAsync`, `SetAsync`, `RemoveAsync`, and `ListAsync`) across literal plaintext entries and pluggable `IConfigurationProvider` backends.
+Persists per-namespace JSON documents (`<configurationDirectory>/<namespace>.json`) and implements core key-value operations (`GetAsync`, `SetAsync`, `RemoveAsync`, `ListAsync`, and `ListEntryMetadataAsync` / `listEntryMetadata` / `list_entry_metadata`) across literal plaintext entries and pluggable `IConfigurationProvider` backends.
 
 ## User Need
 
@@ -32,6 +32,7 @@ Application services need a fast, predictable key-value interface to read, write
   - `SetAsync(namespace, key, value, provider?)`: uses plaintext (`provider: null`) for new keys when `provider` is omitted; preserves the existing provider on update when `provider` is omitted or matches the current provider; rejects changing an existing key's provider via `SetAsync` (requiring `MoveAsync`).
   - `RemoveAsync(namespace, key)`: invokes `EraseAsync` on the entry's recorded provider before removing the local entry, returning `ConfigurationRemoval(RemoteValueRemains)`; succeeds with `RemoteValueRemains = false` without contacting a provider when the local key is already absent; preserves the local entry if provider erasure fails operationally.
   - `ListAsync(namespace)`: returns keys sorted in deterministic ordinal (`StringComparer.Ordinal` / UTF-16 code unit) order, or an empty list if the namespace file does not exist.
+  - `ListEntryMetadataAsync(namespace)` (`listEntryMetadata` / `list_entry_metadata`): returns `ConfigurationEntryMetadata` (`Key`, `Provider`, `Encrypted`, `ReauthRequired`, `IsJson`) sorted in deterministic ordinal order without decrypting values or contacting remote vaults, or an empty list if the namespace file does not exist.
 
 ## Out of Scope
 
@@ -47,7 +48,7 @@ Application services need a fast, predictable key-value interface to read, write
 ## Outputs
 
 - Updated or deleted `<namespace>.json` entries on disk.
-- Resolved string values from `GetAsync`, sorted key lists from `ListAsync`, and `ConfigurationRemoval` outcomes from `RemoveAsync`.
+- Resolved string values from `GetAsync`, sorted key lists from `ListAsync`, non-decrypting `ConfigurationEntryMetadata` lists from `ListEntryMetadataAsync`, and `ConfigurationRemoval` outcomes from `RemoveAsync`.
 
 ## Acceptance
 
@@ -55,7 +56,8 @@ Application services need a fast, predictable key-value interface to read, write
 - Calling `SetAsync` on an existing key with a different provider fails with a conflict/invalid-operation error directing the caller to `MoveAsync`.
 - `RemoveAsync` reports `RemoteValueRemains = true` when a provider retains a soft-deleted or immutable remote copy, and `false` for local or fully deleted entries.
 - `ListAsync` returns keys in strict ordinal order or an empty collection when the namespace is absent.
-- Both `.NET` and `TypeScript/Node.js` implementations produce identical compact `<namespace>.json` files.
+- `ListEntryMetadataAsync` returns per-key metadata (`Key`, `Provider`, `Encrypted`, `ReauthRequired`, `IsJson`) in strict ordinal order without decrypting values or invoking remote vault providers.
+- `.NET`, `TypeScript/Node.js`, and `Python` implementations produce identical compact `<namespace>.json` files and metadata results.
 - The path contract matches `.plan-product/config.json`.
 
 ## Dependencies

@@ -1,8 +1,10 @@
 # Responsibility: Validate namespace registry entries and resolve per-application shared namespace file paths.
 # Public interface:
 # `-- NamespaceRegistry
+#     +-- is_valid_namespace_name(namespace_name)
 #     +-- parse(manifest_path, raw_value)
-#     `-- resolve(manifest_path, app_name, shared_namespaces, registry)
+#     +-- resolve(manifest_path, app_name, shared_namespaces, registry)
+#     `-- resolve_path(manifest_path, raw_path)
 """Namespace registry parsing and application path resolution."""
 
 import os
@@ -14,6 +16,17 @@ from nyssa_ai_result import Result, fail, ok
 
 class NamespaceRegistry:
     """Validates registered namespace names and resolves application file selections."""
+
+    @staticmethod
+    def is_valid_namespace_name(namespace_name: object) -> bool:
+        """Return whether a namespace identifier is safe as a document filename."""
+        return _is_valid_namespace_name(namespace_name)
+
+    @staticmethod
+    def resolve_path(manifest_path: Path, raw_path: str) -> Path:
+        """Resolve a namespace file path relative to the manifest directory."""
+        path = Path(raw_path)
+        return path.resolve() if path.is_absolute() else (manifest_path.parent / path).resolve()
 
     @staticmethod
     def parse(manifest_path: Path, raw_value: object) -> Result[dict[str, str]]:

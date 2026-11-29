@@ -8,6 +8,7 @@
 #     +-- get_as(namespace, key, target_type)
 #     +-- get_namespace(namespace, target_type)
 #     +-- list(namespace)
+#     +-- list_entry_metadata(namespace)
 #     +-- merge_settings(namespace, value)
 #     +-- move(namespace, key, destination_provider)
 #     +-- reauthorize(namespace, key, browser_launcher)
@@ -20,6 +21,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable
 from typing import Protocol
 
@@ -36,7 +38,7 @@ from nyssa_ai_configuration.recovery.types import (
 )
 from nyssa_ai_result import Result
 from nyssa_ai_configuration.secret_receipt import SecretReceipt
-from nyssa_ai_configuration.values.types import ConfigurationRemoval
+from nyssa_ai_configuration.values.types import ConfigurationEntryMetadata, ConfigurationRemoval
 
 
 class Configuration(Protocol):
@@ -102,6 +104,10 @@ class Configuration(Protocol):
 
     def list(self, namespace: str) -> Result[list[str]]:
         """List all keys in namespace in UTF-16 code-unit ordinal order."""
+        ...
+
+    def list_entry_metadata(self, namespace: str) -> Result[builtins.list[ConfigurationEntryMetadata]]:
+        """List entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values."""
         ...
 
     def remove(self, namespace: str, key: str) -> Result[ConfigurationRemoval]:

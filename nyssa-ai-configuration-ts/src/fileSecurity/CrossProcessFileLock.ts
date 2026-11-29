@@ -6,8 +6,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { getLogger } from "@nyssa-ai/logging";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import { ProtectedFileSystem } from "./ProtectedFileSystem.js";
+
+const lockLogger = getLogger("nyssa_ai_configuration.lock");
 
 /**
  * CrossProcessFileLock coordinates in-process async queuing and OS-level cross-process
@@ -107,6 +110,11 @@ export class CrossProcessFileLock {
       ]);
 
       if (raceResult === "timeout") {
+        lockLogger.warn(
+          "In-process lock acquisition timed out after {timeoutMs}ms",
+          { timeoutMs: this._lockTimeoutMs, code: "lock.timeout" },
+          "lock.acquire"
+        );
         return fail(
           `configuration: could not take the lock on '${this._documentPath}' within ${(this._lockTimeoutMs / 1000).toFixed(3)}s`,
           "Unavailable"
@@ -195,6 +203,11 @@ export class CrossProcessFileLock {
 
       const elapsed = Date.now() - startMs;
       if (elapsed >= this._lockTimeoutMs) {
+        lockLogger.warn(
+          "Cross-process lock acquisition timed out after {elapsedMs}ms",
+          { elapsedMs: elapsed, timeoutMs: this._lockTimeoutMs, code: "lock.timeout" },
+          "lock.acquire"
+        );
         return fail(
           `configuration: could not take the lock on '${this._documentPath}' within ${(elapsed / 1000).toFixed(3)}s`,
           "Unavailable"

@@ -2,7 +2,7 @@
 # Public interface:
 # `-- ConfigurationDocumentLocalFile
 #     +-- modify(mutator)
-#     +-- new(configuration_directory, namespace, lock_timeout_ms, write_interceptor, logger, clock, document_path)
+#     +-- new(configuration_directory, namespace, lock_timeout_ms, write_interceptor, clock, document_path)
 #     +-- read()
 #     `-- write(entries)
 """Local file-backed configuration namespace document."""
@@ -14,7 +14,6 @@ import time
 from nyssa_ai_configuration.file_security.directory_safety import DirectorySafety
 from nyssa_ai_configuration.file_security.file_lock import FileLock
 from nyssa_ai_configuration.file_security.protected_file_system import ProtectedFileSystem
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
 from nyssa_ai_result import Result, fail, ok
 from nyssa_ai_configuration.values.configuration_value_codec import (
     ConfigurationValueCodec,
@@ -31,7 +30,6 @@ class ConfigurationDocumentLocalFile:
         namespace: str,
         lock_timeout_ms: int = 10000,
         write_interceptor: Callable[[str], Result[None]] | None = None,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
         document_path: str | Path | None = None,
     ) -> None:
@@ -45,7 +43,6 @@ class ConfigurationDocumentLocalFile:
         self._dir = self.file_path.parent
         self._lock_timeout_ms = lock_timeout_ms
         self._write_interceptor = write_interceptor
-        self._logger = logger
         self._clock = clock
 
     def read(self) -> Result[dict[str, ConfigurationValue]]:
@@ -59,7 +56,7 @@ class ConfigurationDocumentLocalFile:
         if not self.file_path.exists():
             return ok({})
 
-        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, logger=self._logger, clock=self._clock)
+        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq
@@ -77,7 +74,7 @@ class ConfigurationDocumentLocalFile:
         if not dir_safe.ok:
             return dir_safe
 
-        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, logger=self._logger, clock=self._clock)
+        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq
@@ -101,7 +98,7 @@ class ConfigurationDocumentLocalFile:
         if not dir_create.ok:
             return dir_create
 
-        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, logger=self._logger, clock=self._clock)
+        lock = FileLock(self.file_path, timeout_ms=self._lock_timeout_ms, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq

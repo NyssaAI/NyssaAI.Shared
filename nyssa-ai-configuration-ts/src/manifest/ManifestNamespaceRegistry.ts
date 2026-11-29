@@ -1,8 +1,10 @@
 // Responsibility: Validate and resolve opt-in shared namespace registry entries from a manifest.
 // Public interface:
 // `-- ManifestNamespaceRegistry
+//     +-- isValidNamespaceName(namespaceName)
 //     +-- parse(manifestPath, value)
-//     `-- resolveApplicationFiles(manifestPath, appName, sharedNamespaces, registry)
+//     +-- resolveApplicationFiles(manifestPath, appName, sharedNamespaces, registry)
+//     `-- resolvePath(manifestPath, filePath)
 
 import * as path from "node:path";
 import { ok, fail, type Result } from "@nyssa-ai/result";
@@ -79,7 +81,7 @@ export class ManifestNamespaceRegistry {
     return ok(Object.fromEntries(fileEntries));
   }
 
-  private static isValidNamespaceName(namespaceName: string): boolean {
+  public static isValidNamespaceName(namespaceName: string): boolean {
     return (
       namespaceName.trim().length > 0 &&
       namespaceName === namespaceName.trim() &&
@@ -92,7 +94,7 @@ export class ManifestNamespaceRegistry {
     );
   }
 
-  private static resolvePath(manifestPath: string, filePath: string): string {
+  public static resolvePath(manifestPath: string, filePath: string): string {
     return path.isAbsolute(filePath)
       ? path.resolve(filePath)
       : path.resolve(path.dirname(manifestPath), filePath);

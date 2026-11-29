@@ -7,9 +7,10 @@
 #     +-- get_entry(namespace, key)
 #     +-- get_namespace(namespace)
 #     +-- list(namespace)
+#     +-- list_entry_metadata(namespace)
 #     +-- merge_settings(namespace, serialized)
 #     +-- move(namespace, key, destination_provider)
-#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, logger, clock, namespace_files)
+#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, clock, namespace_files)
 #     +-- reauthorize(namespace, key, browser_launcher)
 #     +-- recover(handle)
 #     +-- remove(namespace, key)
@@ -21,6 +22,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable, Mapping
 from pathlib import Path
 import time
@@ -29,7 +31,7 @@ from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault import CloudKeyVaul
 from nyssa_ai_configuration.cloud_key_vaults.types import ConfigurationPointer
 from nyssa_ai_configuration.encryption.configuration_cipher import ConfigurationCipher
 from nyssa_ai_configuration.file_security.directory_safety import DirectorySafety
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
+from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
 from nyssa_ai_configuration.oauth.browser_launcher import BrowserLauncher
 from nyssa_ai_configuration.oauth.oauth_token_provider import OauthTokenProvider
 from nyssa_ai_configuration.oauth.types import OAuthOptions
@@ -42,7 +44,7 @@ from nyssa_ai_configuration.values.configuration_document_local_file import Conf
 from nyssa_ai_configuration.values.configuration_mover import ConfigurationMover
 from nyssa_ai_configuration.values.configuration_value_codec import ConfigurationValueCodec
 from nyssa_ai_configuration.values.namespace_document_handler import NamespaceDocumentHandler
-from nyssa_ai_configuration.values.types import ConfigurationRemoval, ConfigurationValue
+from nyssa_ai_configuration.values.types import ConfigurationEntryMetadata, ConfigurationRemoval, ConfigurationValue
 
 
 class ConfigurationStore:
@@ -57,41 +59,23 @@ class ConfigurationStore:
         credentials: Mapping[str, tuple[str, str]] | None = None,
         oauth_provider: OauthTokenProvider | None = None,
         recovery_protector: ConfigurationRecoveryTokenProtector | None = None,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
         namespace_files: Mapping[str, str] | None = None,
     ) -> None:
-        """Initialize store with directory, timeout, cipher, vaults, credentials, OAuth provider, recovery protector, and logger."""
+        """Initialize store with directory, timeout, cipher, vaults, credentials, OAuth provider, and recovery protector."""
         self._dir = Path(str(configuration_directory)).resolve()
         self._namespace_files = dict(namespace_files) if namespace_files is not None else {}
         self._lock_timeout_ms = lock_timeout_ms
         self._cipher = cipher
         self._vaults: dict[str, CloudKeyVault] = dict(vaults) if vaults is not None else {}
         self._credentials: dict[str, tuple[str, str]] = dict(credentials) if credentials is not None else {}
-        self._oauth = oauth_provider or OauthTokenProvider(cipher=cipher, logger=logger, clock=clock)
-        self._logger = logger
+        self._oauth = oauth_provider or OauthTokenProvider(cipher=cipher, clock=clock)
         self._clock = clock
         self._write_interceptor: Callable[[str], Result[None]] | None = None
         self._resolving_credentials: set[str] = set()
-        self._recovery = ConfigurationRecoveryCoordinator(
-            document_factory=self._open_document,
-            get_vault=self._get_vault,
-            get_cipher=self._get_cipher,
-            protector=recovery_protector,
-            logger=logger,
-        )
-        self._mover = ConfigurationMover(
-            document_factory=self._open_document,
-            read_through=self._read_through,
-            check_destination=self._check_destination,
-            recovery_coordinator=self._recovery,
-        )
-        self._namespace_handler = NamespaceDocumentHandler(
-            document_factory=self._open_document,
-            read_through=self._read_through,
-            check_destination=self._check_destination,
-            recovery_coordinator=self._recovery,
-        )
+        self._recovery = ConfigurationRecoveryCoordinator(self._open_document, self._get_vault, self._get_cipher, recovery_protector)
+        self._mover = ConfigurationMover(self._open_document, self._read_through, self._check_destination, self._recovery)
+        self._namespace_handler = NamespaceDocumentHandler(self._open_document, self._read_through, self._check_destination, self._recovery)
 
     def set_document_write_interceptor(self, interceptor: Callable[[str], Result[None]] | None = None) -> None:
         """Register an optional write interceptor used in recovery/OAuth tests to simulate disk write failures."""
@@ -202,6 +186,24 @@ class ConfigurationStore:
         read_res = self._open_document(namespace).read()
         return ok(sorted(read_res.value.keys(), key=lambda s: s.encode("utf-16-be"))) if read_res.ok else read_res
 
+    def list_entry_metadata(self, namespace: str) -> Result[builtins.list[ConfigurationEntryMetadata]]:
+        """Return entry metadata in UTF-16 ordinal order without resolving or decrypting provider values."""
+        valid = DirectorySafety.validate_segment(namespace, "namespace")
+        if not valid.ok:
+            return valid
+        read_res = self._open_document(namespace).read()
+        if not read_res.ok:
+            return read_res
+        return ok([
+            ConfigurationEntryMetadata(
+                key=k,
+                provider="plaintext" if read_res.value[k].is_literal else read_res.value[k].provider,
+                is_secret=read_res.value[k].encrypted or not read_res.value[k].is_literal,
+                reauth_required=read_res.value[k].reauth_required,
+            )
+            for k in sorted(read_res.value.keys(), key=lambda s: s.encode("utf-16-be"))
+        ])
+
     def remove(self, namespace: str, key: str) -> Result[ConfigurationRemoval]:
         """Remove (namespace, key) from its remote provider (if any) and from <namespace>.json."""
         started = self._clock()
@@ -267,15 +269,8 @@ class ConfigurationStore:
         return self._recovery.recover(handle)
 
     def _open_document(self, namespace: str) -> ConfigurationDocumentLocalFile:
-        registered_path = self._namespace_files.get(namespace)
         return ConfigurationDocumentLocalFile(
-            self._dir,
-            namespace,
-            self._lock_timeout_ms,
-            self._write_interceptor,
-            self._logger,
-            self._clock,
-            registered_path,
+            self._dir, namespace, self._lock_timeout_ms, self._write_interceptor, self._clock, self._namespace_files.get(namespace)
         )
 
     def _read_through(self, entry: ConfigurationValue, namespace: str, key: str) -> Result[str]:
@@ -336,12 +331,10 @@ class ConfigurationStore:
         return ok(None) if key and key.strip() else fail("Configuration key cannot be blank.", "Validation")
 
     def _log_outcome(self, operation: str, res: Result[object], started: float, dependency: str = "local") -> None:
-        if self._logger is None:
-            return
         elapsed_ms = (self._clock() - started) * 1000.0
         if res.ok:
-            self._logger.completed(operation, "success", elapsed_ms, "none", dependency, 1)
+            ConfigurationLog.completed(operation, "success", elapsed_ms, "none", dependency, 1)
         elif res.category in ("Validation", "Conflict", "NotFound", "Forbidden"):
-            self._logger.completed(operation, "rejected", elapsed_ms, res.category.lower(), dependency, 1)
+            ConfigurationLog.completed(operation, "rejected", elapsed_ms, res.category.lower(), dependency, 1)
         else:
-            self._logger.completed(operation, "failure", elapsed_ms, res.category.lower(), dependency, 1)
+            ConfigurationLog.completed(operation, "failure", elapsed_ms, res.category.lower(), dependency, 1)

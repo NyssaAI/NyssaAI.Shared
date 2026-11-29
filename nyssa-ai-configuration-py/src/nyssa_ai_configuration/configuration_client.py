@@ -4,11 +4,12 @@
 #     +-- authorize(namespace, key, options, browser_launcher)
 #     +-- authorize_provider(provider_name, browser_launcher)
 #     +-- capture_secret(namespace, key, options)
-#     +-- create(options, keyring, vault_factories, oauth_flow_client, browser_launcher, logger, clock, secret_cache, manifest_keyring)
+#     +-- create(options, keyring, vault_factories, oauth_flow_client, browser_launcher, clock, secret_cache, manifest_keyring)
 #     +-- get(namespace, key)
 #     +-- get_as(namespace, key, target_type)
 #     +-- get_namespace(namespace, target_type)
 #     +-- list(namespace)
+#     +-- list_entry_metadata(namespace)
 #     +-- merge_settings(namespace, value)
 #     +-- move(namespace, key, destination_provider)
 #     +-- new(application_name, configuration_directory, lock_timeout_ms, store, vault_auth, browser_launcher)
@@ -23,6 +24,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import json
@@ -33,7 +35,6 @@ from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_factory import Clou
 from nyssa_ai_configuration.cloud_key_vaults.secret_cache import SecretCache
 from nyssa_ai_configuration.configuration_bootstrap import ConfigurationBootstrap
 from nyssa_ai_configuration.keyring.keyring import Keyring
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
 from nyssa_ai_configuration.manifest.types import BootstrapOptions
 from nyssa_ai_configuration.oauth.browser_launcher import BrowserLauncher
 from nyssa_ai_configuration.oauth.oauth_flow_client import OauthFlowClient
@@ -48,7 +49,7 @@ from nyssa_ai_configuration.secret_input.adaptive_secret_input_provider import A
 from nyssa_ai_configuration.secret_input.secret_prompt_request import SecretPromptRequest
 from nyssa_ai_configuration.secret_receipt import SecretReceipt
 from nyssa_ai_configuration.values.configuration_store import ConfigurationStore
-from nyssa_ai_configuration.values.types import ConfigurationRemoval
+from nyssa_ai_configuration.values.types import ConfigurationEntryMetadata, ConfigurationRemoval
 from nyssa_ai_result import Result, fail, ok
 
 
@@ -82,7 +83,6 @@ class ConfigurationClient:
         vault_factories: Sequence[CloudKeyVaultFactory] = (),
         oauth_flow_client: OauthFlowClient | None = None,
         browser_launcher: BrowserLauncher | None = None,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
         secret_cache: SecretCache | None = None,
         manifest_keyring: Keyring | None = None,
@@ -94,7 +94,6 @@ class ConfigurationClient:
             vault_factories=vault_factories,
             oauth_flow_client=oauth_flow_client,
             browser_launcher=browser_launcher,
-            logger=logger,
             clock=clock,
             secret_cache=secret_cache,
             manifest_keyring=manifest_keyring,
@@ -222,6 +221,10 @@ class ConfigurationClient:
     def list(self, namespace: str) -> Result[list[str]]:
         """List all keys in namespace in UTF-16 code-unit ordinal order."""
         return self._store.list(namespace)
+
+    def list_entry_metadata(self, namespace: str) -> Result[builtins.list[ConfigurationEntryMetadata]]:
+        """List entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values."""
+        return self._store.list_entry_metadata(namespace)
 
     def remove(self, namespace: str, key: str) -> Result[ConfigurationRemoval]:
         """Remove (namespace, key) from its provider and local namespace file."""

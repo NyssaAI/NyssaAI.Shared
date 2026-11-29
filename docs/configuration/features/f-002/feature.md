@@ -1,7 +1,7 @@
 ---
 id: F-002
 phase: 0
-status: planned
+status: complete
 ---
 
 # F-002 Configuration Manifest & First-Use Provisioning

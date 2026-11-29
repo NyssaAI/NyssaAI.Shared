@@ -1,7 +1,7 @@
 ---
 id: F-003
 phase: 0
-status: planned
+status: complete
 ---
 
 # F-003 OS Keyring Custody & Address-Bound Local Encryption

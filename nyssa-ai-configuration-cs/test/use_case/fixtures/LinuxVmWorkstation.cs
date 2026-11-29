@@ -66,9 +66,9 @@ public sealed class LinuxVmWorkstation : IDisposable
             if (process.env.NYSSA_MANIFEST) opts.configManifest = process.env.NYSSA_MANIFEST;
             if (process.env.NYSSA_DIR) opts.configDirectory = process.env.NYSSA_DIR;
             const res = await ConfigurationClient.initialize(opts);
-            if (!res.ok) throw new Error(res.error);
+            if (!res.ok) throw new Error(res.message);
             const writeRes = await res.value.set(process.env.NYSSA_NS, process.env.NYSSA_KEY, process.env.NYSSA_VAL, process.env.NYSSA_PROVIDER ? { provider: process.env.NYSSA_PROVIDER } : undefined);
-            if (!writeRes.ok) throw new Error(writeRes.error);
+            if (!writeRes.ok) throw new Error(writeRes.message);
             EOF
             """
         );
@@ -83,9 +83,9 @@ public sealed class LinuxVmWorkstation : IDisposable
             if (process.env.NYSSA_MANIFEST) opts.configManifest = process.env.NYSSA_MANIFEST;
             if (process.env.NYSSA_DIR) opts.configDirectory = process.env.NYSSA_DIR;
             const res = await ConfigurationClient.initialize(opts);
-            if (!res.ok) throw new Error(res.error);
+            if (!res.ok) throw new Error(res.message);
             const readRes = await res.value.get(process.env.NYSSA_NS, process.env.NYSSA_KEY);
-            if (!readRes.ok) throw new Error(readRes.error);
+            if (!readRes.ok) throw new Error(readRes.message);
             process.stdout.write(readRes.value);
             EOF
             """
@@ -150,6 +150,22 @@ public sealed class LinuxVmWorkstation : IDisposable
             dbus-daemon --session --address="unix:path=/tmp/runtime/bus" --fork
             export DBUS_SESSION_BUS_ADDRESS="unix:path=/tmp/runtime/bus"
             echo -n "nyssa-vm-unlock" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+
+            # The read-only repository mount contains Windows npm junctions; expose local packages
+            # and their installed runtime dependencies through Linux-native links for ESM resolution.
+            mkdir -p /node_modules/@nyssa-ai
+            for package in /repo/nyssa-ai-configuration-ts/node_modules/* /repo/nyssa-ai-configuration-ts/node_modules/@*/*; do
+                [ -e "$package" ] || continue
+                relative="${package#/repo/nyssa-ai-configuration-ts/node_modules/}"
+                case "$relative" in
+                    @nyssa-ai|@nyssa-ai/*) continue ;;
+                    @*) case "$relative" in */*) ;; *) continue ;; esac ;;
+                esac
+                mkdir -p "/node_modules/$(dirname "$relative")"
+                ln -sfn "$package" "/node_modules/$relative"
+            done
+            ln -sfn /repo/nyssa-ai-result-ts /node_modules/@nyssa-ai/result
+            ln -sfn /repo/nyssa-ai-logging-ts /node_modules/@nyssa-ai/logging
 
             cat > /tmp/cs-probe/Probe.csproj << 'CSPROJ'
             <Project Sdk="Microsoft.NET.Sdk">

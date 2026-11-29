@@ -1,7 +1,7 @@
 ---
 id: F-103
 phase: 1
-status: planned
+status: complete
 ---
 
 # F-103 Application Registration, Startup Pipeline & Test Seams
@@ -29,6 +29,8 @@ Developers need a one-line registration experience with sensible defaults for pr
   - `ConfigDirectory`: `<AppContext.BaseDirectory>/.nyssa-ai/config` (or `<cwd>/.nyssa-ai/config`).
   - `Bootstrap.ConfigManifest`: `~/.nyssa-ai/config-manifest.json`.
   - `Bootstrap.LockTimeout`: 10 seconds.
+  - `Bootstrap.AutoProvisionApplication` (`autoProvisionApplication` / `auto_provision_application`): defaults to `true`; when set to `false`, startup fails closed with `NotFound` if the application section is absent from the manifest instead of creating it.
+- Unified `Result` return contract across `NyssaAI.Result` (.NET), `@nyssa-ai/result` (TypeScript/Node.js), and `nyssa-ai-result` (Python).
 - Ordered 6-step startup initialization pipeline upon first resolution:
   1. Validate options, application identity, and programmatic `BootstrapOptions` (`KeyVault` / `KeyVaults`).
   2. Read the manifest and read or provision the application's manifest section (`F-002`), unsealing any root `keyVaults.<name>.secrets` envelopes via `nyssa-ai-configuration/_manifest` (read-only) and applying manifest overrides (`configurationDirectory`, `lockTimeout`, and root `keyVaults` layered by vault name).
@@ -36,7 +38,8 @@ Developers need a one-line registration experience with sensible defaults for pr
   4. Retrieve or generate the 256-bit local protection key in `IKeyring` (`F-003`), even if the application initially writes only plaintext settings.
   5. Instantiate built-in providers (`"aesLocal"`, `"oauth"`) and optional cloud vault adapters for all configured vaults (`F-203`).
   6. Compose `ConfigurationStore` and `ConfigurationClient` for lazy per-namespace reads and writes.
-- Test and host substitution seams for `IKeyring` (and optional `manifestKeyring`), `IBrowserLauncher`, `TimeProvider` / clock, `IHttpClientFactory` / `fetch`, `IConfigurationLogger`, and `ICloudKeyVaultFactory`.
+- Test and host substitution seams for `IKeyring` (and optional `manifestKeyring`), `IBrowserLauncher`, `TimeProvider` / clock, `IHttpClientFactory` / `fetch`, and `ICloudKeyVaultFactory`.
+- Operational logging uses each runtime's ambient facility: host logging in .NET, Python standard-library logging, and the process-wide `@nyssa-ai/logging` category logger in TypeScript. Python and TypeScript expose no logger injection seam.
 
 ## Out of Scope
 
@@ -46,7 +49,7 @@ Developers need a one-line registration experience with sensible defaults for pr
 ## Inputs
 
 - `NyssaConfigurationOptions` / `ConfigurationOptions` (`ApplicationName`, `ConfigDirectory`, `BootstrapOptions`).
-- Optional host/test-registered services (`IKeyring`, `IBrowserLauncher`, `TimeProvider`, `IHttpClientFactory`, `ICloudKeyVaultFactory[]`, `IConfigurationLogger`).
+- Optional host/test-registered services (`IKeyring`, `IBrowserLauncher`, `TimeProvider`, `IHttpClientFactory`, `ICloudKeyVaultFactory[]`).
 
 ## Outputs
 

@@ -29,7 +29,7 @@ The current Python package under `nyssa-ai-configuration-py/` is an early protot
    - **`PY-STRICT`**: Uses `typing.Any` across dictionaries and return types (`val: Any`, `Dict[str, Any]`), bypassing strict static typing.
    - **`PY-FILE` & `PY-STRUCTURE`**: `client.py` is 473 lines (hard limit is 350 lines; >100 lines discouraged); modules are named generically (`client.py`, `encryption.py`, `models.py`) instead of matching `to_snake_case(PrimaryClassName).py` or grouping pure DTOs in `types.py`; catch-all `models.py` violates the forbidden catch-all rule.
    - **`PY-TEST`, `REPO-TEST-LAYOUT`, & `.nyssa-ai/dev-standards/python.json`**: Tests are grouped under `tests/` instead of `test/unit/` and `test/use_case/`, and `.nyssa-ai/dev-standards/python.json` still points `unit` and `use_case` commands at `nyssa-ai-configuration-py/tests`.
-   - **`PY-LOG` & `PY-LIFETIME`**: Action-taking classes lack constructor-injected structured loggers, monotonic elapsed timing (`time.monotonic()`), secret redaction guarantees, sink-failure containment, and injected clocks/transports.
+   - **`PY-LOG` & `PY-LIFETIME`**: Action-taking classes lack structured ambient logging, monotonic elapsed timing (`time.monotonic()`), secret redaction guarantees, sink-failure containment, and injected clocks/transports. The implementation uses Python's standard-library logger rather than injecting a logger.
 
 2. **Cross-Runtime Type Persistence & Wire-Format Divergences:**
    - Durations must standardize on integer milliseconds (`lockTimeoutMs: 10000`) while retaining backward-compatible reader support for legacy .NET `TimeSpan` strings (`"lockTimeout": "00:00:10"`).
@@ -70,7 +70,7 @@ The current Python package under `nyssa-ai-configuration-py/` is an early protot
   Every file in `src/nyssa_ai_configuration/` is either a single behavioral class/protocol file named `to_snake_case(ClassName).py` or a feature-scoped `types.py` containing only pure `@dataclass(frozen=True, slots=True)` / `Enum` / `Literal` types:
   - `results/types.py` (`ErrorCategory`, `ConfigurationError`)
   - `results/result.py` (`Ok`, `Err`, `Result`)
-  - `logging/configuration_logger.py` (`ConfigurationLogger` protocol)
+  - `logging/configuration_log.py` (`ConfigurationLog` ambient standard-library logging bridge)
   - `logging/types.py` (`ConfigurationLogRecord`)
   - `file_security/directory_safety.py` (`DirectorySafety`)
   - `file_security/protected_file_system.py` (`ProtectedFileSystem`)
@@ -103,7 +103,7 @@ The current Python package under `nyssa-ai-configuration-py/` is an early protot
   - `configuration.py` (`Configuration` protocol)
   - `configuration_client.py` (`ConfigurationClient`)
 - **TD5. Operational Logging & Explicit Lifetimes (`PY-LOG`, `PY-LIFETIME`):**
-  - Every action-taking class (`ConfigurationClient`, `ConfigurationStore`, `ConfigurationManifestWriter`, `OAuthTokenProvider`, `ConfigurationDocumentLocalFile`, `ConfigurationRecoveryCoordinator`) accepts an optional `logger: ConfigurationLogger | None = None` and clock (`clock: Callable[[], float] = time.monotonic`) via `__init__`.
+  - Action-taking classes use named standard-library loggers and do not accept logger constructor parameters. Clocks (`clock: Callable[[], float] = time.monotonic`) remain injectable where needed for deterministic timing tests.
   - Emits structured terminal boundary records (`info`/`warn`/`error`) and `debug` step telemetry with monotonic `elapsed_ms`, correlation ID, operation, and outcome.
   - Strictly redacts secrets, ciphertexts, OAuth tokens, recovery handles, and raw exception strings; wraps sink writes in a local containment guard so faulty sinks never alter business `Result` outcomes.
 - **TD6. Guarded Two-Phase Recovery Without Disk Journals (`F-204`):**
@@ -138,8 +138,8 @@ flowchart TB
 - **Deliverables:**
   - `src/nyssa_ai_configuration/results/types.py`: `ErrorCategory` (`Literal["Validation", "Forbidden", "NotFound", "Conflict", "Unavailable", "Indeterminate", "Canceled", "Unexpected"]`) and `ConfigurationError` frozen slots dataclass with redacted safe cause classification.
   - `src/nyssa_ai_configuration/results/result.py`: `Ok[T]`, `Err[E]`, and `Result: TypeAlias = Ok[T] | Err[E]`.
-  - `src/nyssa_ai_configuration/logging/types.py` & `configuration_logger.py`: `ConfigurationLogRecord` and `ConfigurationLogger` protocol with sink-failure containment helper and monotonic elapsed timing.
-  - `test/unit/test_result.py`, `test/unit/test_configuration_logger.py`.
+  - `src/nyssa_ai_configuration/logging/types.py` & `configuration_log.py`: `ConfigurationLogRecord` and ambient standard-library logging bridge with sink-failure containment and monotonic elapsed timing.
+  - `test/unit/test_result.py`, `test/unit/test_configuration_log.py`.
 - **Rules Satisfied:** `PY-FAILURE`, `PY-LOG`, `PY-FILE`, `PY-HEADER`, `PY-STRICT`.
 
 ### Phase 2: File Security & Persistent Kernel Handle Locking (`U2`, `U3`)

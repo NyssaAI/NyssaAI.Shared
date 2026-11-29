@@ -2,6 +2,7 @@
 // Public interface:
 // `-- ConfigurationOptions
 //     +-- applicationName
+//     +-- autoProvisionApplication
 //     +-- browserLauncher
 //     +-- clock
 //     +-- configDirectory
@@ -10,7 +11,6 @@
 //     +-- keyVaults
 //     +-- keyring
 //     +-- lockTimeoutMs
-//     +-- logger
 //     +-- manifestKeyring
 //     +-- oauthClient
 //     +-- secretCache
@@ -18,7 +18,6 @@
 //     `-- vaultFactories
 
 import type { IKeyring } from "./keyring/IKeyring.js";
-import type { IConfigurationLogger } from "./logging/IConfigurationLogger.js";
 import type { VaultOptions } from "./manifest/VaultOptions.js";
 import type { IVaultProviderFactory } from "./vault/IVaultProviderFactory.js";
 import type { SecretCache } from "./vault/SecretCache.js";
@@ -31,6 +30,8 @@ import type { IBrowserLauncher } from "./oauth/IBrowserLauncher.js";
 export interface ConfigurationOptions {
   /** The application name identifying the manifest section and keyring service (inferred when omitted). */
   readonly applicationName?: string | undefined;
+  /** Whether initialization automatically provisions a missing application section in the manifest (defaults to `true`). */
+  readonly autoProvisionApplication?: boolean | undefined;
   /** Explicit configuration directory (overrides default of <cwd>/.nyssa-ai/config, recorded on first run). */
   readonly configDirectory?: string | undefined;
   /** Custom manifest file path (defaults to ~/.nyssa-ai/config-manifest.json). */
@@ -57,6 +58,4 @@ export interface ConfigurationOptions {
   readonly clock?: (() => number) | undefined;
   /** Lock acquisition timeout in milliseconds (defaults to 10000ms). */
   readonly lockTimeoutMs?: number | undefined;
-  /** Structured operational logger complying with TS-LOG. */
-  readonly logger?: IConfigurationLogger | undefined;
 }

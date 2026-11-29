@@ -79,8 +79,11 @@ export class ConfigurationDocumentLocalFile {
     }
 
     if (kind === "namespace") {
-      if (segment.startsWith(".")) {
-        return fail(`Namespace '${segment}' must not start with '.'.`, "Validation");
+      if (segment !== segment.trim()) {
+        return fail(`Namespace '${segment}' must not have leading or trailing whitespace.`, "Validation");
+      }
+      if (segment.startsWith(".") || segment.endsWith(".")) {
+        return fail(`Namespace '${segment}' must not start or end with '.'.`, "Validation");
       }
       if (!/^[A-Za-z0-9._-]+$/.test(segment)) {
         return fail(

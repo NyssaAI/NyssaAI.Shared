@@ -1,7 +1,7 @@
 ---
 id: F-203
 phase: 2
-status: planned
+status: complete
 ---
 
 # F-203 Cloud Key Vault Adaptation
@@ -35,7 +35,7 @@ Enterprise and team applications need to keep shared or regulated secrets in a r
 
 ## Out of Scope
 
-- Bundling third-party cloud vault SDKs inside the core configuration package.
+- Concrete built-in cloud vault providers such as Bitwarden Secrets Manager (`F-301`) and cloud vault secret caching decorators (`F-302`).
 - Guarded two-phase recovery preparation/reconciliation (`ICloudKeyVaultRecovery`, owned by `F-204`).
 
 ## Inputs

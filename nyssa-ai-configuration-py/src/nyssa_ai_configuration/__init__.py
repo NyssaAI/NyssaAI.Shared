@@ -87,11 +87,13 @@ from nyssa_ai_configuration.keyring.keyring_in_memory import KeyringInMemory
 from nyssa_ai_configuration.keyring.keyring_protected_file import KeyringProtectedFile
 from nyssa_ai_configuration.keyring.keyring_systemd_creds import KeyringSystemdCreds
 from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
 from nyssa_ai_configuration.logging.types import (
     ConfigurationLogLevel,
     ConfigurationLogOutcome,
     ConfigurationLogRecord,
+)
+from nyssa_ai_configuration.manifest.configuration_manifest_admin import (
+    ConfigurationManifestAdmin,
 )
 from nyssa_ai_configuration.manifest.configuration_manifest_reader import (
     ConfigurationManifestReader,
@@ -99,11 +101,16 @@ from nyssa_ai_configuration.manifest.configuration_manifest_reader import (
 from nyssa_ai_configuration.manifest.configuration_manifest_writer import (
     ConfigurationManifestWriter,
 )
+from nyssa_ai_configuration.manifest.namespace_registry import NamespaceRegistry
 from nyssa_ai_configuration.manifest.types import (
     ApplicationManifestEntry,
     BootstrapOptions,
     ConfigurationManifestDocument,
+    ManifestApplicationInfo,
+    ManifestNamespaceInfo,
     ManifestSecretEnvelope,
+    ManifestSnapshot,
+    ManifestVaultInfo,
     VaultManifestEntry,
     VaultOptions,
 )
@@ -154,7 +161,11 @@ from nyssa_ai_configuration.values.configuration_value_codec import (
 from nyssa_ai_configuration.values.namespace_document_handler import (
     NamespaceDocumentHandler,
 )
-from nyssa_ai_configuration.values.types import ConfigurationRemoval, ConfigurationValue
+from nyssa_ai_configuration.values.types import (
+    ConfigurationEntryMetadata,
+    ConfigurationRemoval,
+    ConfigurationValue,
+)
 
 __all__ = [
     "AccessTokenSource",
@@ -181,12 +192,13 @@ __all__ = [
     "ConfigurationCipherAesGcm",
     "ConfigurationClient",
     "ConfigurationDocumentLocalFile",
+    "ConfigurationEntryMetadata",
     "ConfigurationLog",
     "ConfigurationLogLevel",
     "ConfigurationLogOutcome",
     "ConfigurationLogRecord",
-    "ConfigurationLogger",
     "ConfigurationMaintainer",
+    "ConfigurationManifestAdmin",
     "ConfigurationManifestDocument",
     "ConfigurationManifestReader",
     "ConfigurationManifestWriter",
@@ -226,8 +238,13 @@ __all__ = [
     "KeyringSystemdCreds",
     "LoopbackSecretInputProvider",
     "MANIFEST_KEY_ACCOUNT",
+    "ManifestApplicationInfo",
+    "ManifestNamespaceInfo",
     "ManifestSecretEnvelope",
+    "ManifestSnapshot",
+    "ManifestVaultInfo",
     "NamespaceDocumentHandler",
+    "NamespaceRegistry",
     "OAuthFlowClient",
     "OAuthHeldGrant",
     "OAuthOptions",

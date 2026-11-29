@@ -1,7 +1,7 @@
 ---
 id: F-202
 phase: 2
-status: planned
+status: complete
 ---
 
 # F-202 Interactive OAuth Sign-In & Automatic Token Refresh
@@ -26,7 +26,7 @@ CLI tools and services that call OAuth-protected APIs or OAuth-authenticated clo
 ## Scope
 
 - `IConfigurationExtensions` interactive methods returning `Result`:
-  - `AuthorizeAsync(namespace, key, oauthOptions)`: validates HTTPS endpoints, starts a local HTTP loopback listener (`127.0.0.1` on an ephemeral or configured `RedirectPort`), generates a PKCE S256 challenge and random `state`, opens the authorization URI via `IBrowserLauncher`, validates the callback `state`, exchanges the authorization code for tokens, and stores the sealed self-describing `OAuthToken` under provider `"oauth"`.
+  - `AuthorizeAsync(namespace, key, oauthOptions)`: validates HTTPS endpoints, starts a local HTTP loopback listener (`127.0.0.1` on an ephemeral or configured `RedirectPort`), generates a PKCE S256 challenge and random `state`, prints the authorization URI to interactive CLI output (`Please visit the following URL to log in:`), opens the authorization URI via `IBrowserLauncher` (falling back gracefully to manual navigation if browser launch fails), validates the callback `state`, exchanges the authorization code for tokens, and stores the sealed self-describing `OAuthToken` under provider `"oauth"`.
   - `AuthorizeProviderAsync(providerName)`: obtains `OAuthOptions` and credential target `(namespace, key)` from the configured cloud vault factory and runs the interactive authorization flow for that vault's credential entry.
   - `ReauthorizeAsync(namespace, key)`: reads the self-describing server metadata (`AuthorizationEndpoint`, `TokenEndpoint`, `ClientId`, `Scopes`, `RedirectPort`) already sealed inside an existing `"oauth"` entry and runs a fresh interactive PKCE flow to replace a revoked or expired grant.
 - `OAuthTokenProvider` read & refresh lifecycle:
@@ -56,7 +56,7 @@ CLI tools and services that call OAuth-protected APIs or OAuth-authenticated clo
 - Concurrent `GetAsync` calls on an expiring OAuth entry execute only one refresh request under the namespace lock.
 - A rejected refresh grant marks the entry `reauth_required: true` and throws/fails with `Forbidden` without launching a browser; subsequent `ReauthorizeAsync(namespace, key)` restores access using the stored endpoint metadata.
 - If a refresh succeeds with a rotated refresh token but local file publication fails, the next read republishes the in-memory rotated grant before attempting another refresh.
-- Both `.NET` and `TypeScript/Node.js` implementations pass all OAuth tutorial and unit tests against a fake authorization server.
+- `.NET`, `TypeScript/Node.js`, and `Python` implementations pass all OAuth tutorial and unit tests against a fake authorization server, including CLI URL output and manual browser fallback when `IBrowserLauncher` fails.
 - The path contract matches `.plan-product/config.json`.
 
 ## Dependencies

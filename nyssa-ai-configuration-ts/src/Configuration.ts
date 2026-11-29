@@ -8,6 +8,7 @@
 //     +-- getAs(namespace, key, signal)
 //     +-- getNamespace(namespace, signal)
 //     +-- list(namespace, signal)
+//     +-- listEntryMetadata(namespace, signal)
 //     +-- mergeSettings(namespace, value, signal)
 //     +-- move(namespace, key, destinationProvider, signal)
 //     +-- reauthorize(namespace, key, signal)
@@ -27,6 +28,7 @@ import type { ConfigurationRecoveryHandle } from "./recovery/ConfigurationRecove
 import type { ConfigurationRecoveryOutcome } from "./recovery/Types.js";
 import type { CaptureSecretOptions } from "./CaptureSecretOptions.js";
 import type { SecretReceipt } from "./SecretReceipt.js";
+import type { ConfigurationEntryMetadata } from "./values/ConfigurationEntryMetadata.js";
 
 /**
  * Configuration provides application code with access to persistent settings, secrets, OAuth credentials, and recovery.
@@ -90,6 +92,14 @@ export interface Configuration {
    * Lists all keys in a namespace in strict ordinal code-unit order without decrypting values.
    */
   list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>>;
+
+  /**
+   * Lists entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values.
+   */
+  listEntryMetadata(
+    namespace: string,
+    signal?: AbortSignal
+  ): Promise<Result<readonly ConfigurationEntryMetadata[]>>;
 
   /**
    * Removes a configuration key from a namespace and its backing provider.

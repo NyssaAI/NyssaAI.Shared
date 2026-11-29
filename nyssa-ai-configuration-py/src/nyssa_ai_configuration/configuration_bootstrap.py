@@ -1,7 +1,7 @@
 # Responsibility: Resolve manifest, unseal root keyVaults secrets, layer vaults, and wire ConfigurationStore for bootstrap.
 # Public interface:
 # `-- ConfigurationBootstrap
-#     `-- build_store(options, keyring, vault_factories, oauth_flow_client, browser_launcher, logger, clock, secret_cache, manifest_keyring)
+#     `-- build_store(options, keyring, vault_factories, oauth_flow_client, browser_launcher, clock, secret_cache, manifest_keyring)
 """Bootstrap pipeline resolving manifest, keyring custody, encrypted vault envelopes, and multi-vault wiring."""
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from nyssa_ai_configuration.keyring.keyring import (
     resolve_keyring,
     resolve_manifest_keyring,
 )
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
 from nyssa_ai_configuration.manifest.configuration_manifest_reader import ConfigurationManifestReader
 from nyssa_ai_configuration.manifest.configuration_manifest_writer import ConfigurationManifestWriter
 from nyssa_ai_configuration.manifest.types import BootstrapOptions, VaultManifestEntry, VaultOptions
@@ -55,7 +54,6 @@ class ConfigurationBootstrap:
         vault_factories: Sequence[CloudKeyVaultFactory] = (),
         oauth_flow_client: OauthFlowClient | None = None,
         browser_launcher: BrowserLauncher | None = None,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
         secret_cache: SecretCache | None = None,
         manifest_keyring: Keyring | None = None,
@@ -89,6 +87,10 @@ class ConfigurationBootstrap:
             if timeout_ms <= 0:
                 return fail("lockTimeoutMs must be a positive integer.", "Validation")
         else:
+            if not options.auto_provision_application:
+                if not doc_res.ok:
+                    return doc_res
+                return fail(f"manifest: '{manifest_path}' has no section for '{app_name}'", "NotFound")
             config_dir = (
                 str(Path(options.configuration_directory).resolve())
                 if options.configuration_directory and options.configuration_directory.strip()
@@ -97,7 +99,7 @@ class ConfigurationBootstrap:
             timeout_ms = options.lock_timeout_ms if options.lock_timeout_ms is not None else 10000
             if timeout_ms <= 0:
                 return fail("lockTimeoutMs must be a positive integer.", "Validation")
-            prov_res = ConfigurationManifestWriter(logger=logger, clock=clock).provision_application(
+            prov_res = ConfigurationManifestWriter(clock=clock).provision_application(
                 manifest_path, app_name, config_dir, timeout_ms
             )
             if not prov_res.ok:
@@ -136,7 +138,7 @@ class ConfigurationBootstrap:
             return cipher_res
         cipher = cipher_res.value
         protector = ConfigurationRecoveryTokenProtector(master_key, app_name, config_dir)
-        oauth_provider = OauthTokenProvider(cipher, oauth_flow_client, browser_launcher, logger=logger, clock=clock)
+        oauth_provider = OauthTokenProvider(cipher, oauth_flow_client, browser_launcher, clock=clock)
 
         store_box: list[ConfigurationStore] = []
         wired_res = cls._wire_vaults(effective_vaults, vault_factories, store_box, secret_cache, clock)
@@ -152,7 +154,6 @@ class ConfigurationBootstrap:
             credentials,
             oauth_provider,
             protector,
-            logger,
             clock,
             namespace_files,
         )
