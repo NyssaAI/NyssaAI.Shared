@@ -13,7 +13,7 @@ import type { DbConnectionAdapter } from "../providers/DbConnectionAdapter.js";
 import type { DbDialect } from "../DbDialect.js";
 import { MigrationCatalog } from "./MigrationCatalog.js";
 import { MigrationReport } from "./MigrationReport.js";
-import { emitGatewayLog } from "../logging/DbGatewayLogger.js";
+import { emitGatewayLog } from "../logging/emitGatewayLog.js";
 
 const POSTGRES_ADVISORY_LOCK_ID = "564535375002";
 const MIGRATIONS_TABLE = "nyssa_dbgateway_migrations";
@@ -181,7 +181,7 @@ export class MigrationRunner {
       await conn.commit(signal);
       inTransaction = false;
 
-      emitGatewayLog(undefined, "info", "migrations.migrate", {
+      emitGatewayLog("info", "migrations.migrate", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "success",
         fromNumber: current,
@@ -202,7 +202,7 @@ export class MigrationRunner {
           // ignore rollback failure on error
         }
       }
-      emitGatewayLog(undefined, "error", "migrations.migrate", {
+      emitGatewayLog("error", "migrations.migrate", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure",
         target

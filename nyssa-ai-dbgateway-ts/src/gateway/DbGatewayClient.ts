@@ -11,7 +11,7 @@
 //     +-- executeCommand(command, signal)
 //     +-- executeInTransaction(operation, signal)
 //     +-- executeTransaction(work, signal)
-//     +-- new(provider, commandTimeoutSeconds, logger)
+//     +-- new(provider, commandTimeoutSeconds)
 //     +-- query(query, signal)
 //     +-- query(queryOrSql, paramsOrSignal, signal)
 //     +-- query(sql, params, signal)
@@ -31,19 +31,17 @@ import type { DbTransaction } from "../DbTransaction.js";
 import { DbTransactionScope } from "./DbTransactionScope.js";
 import { DbCommandExecutor } from "./DbCommandExecutor.js";
 import type { DbGatewayConfiguration } from "../configuration/DbGatewayConfiguration.js";
-import { emitGatewayLog, type DbGatewayLogger } from "../logging/DbGatewayLogger.js";
+import { emitGatewayLog } from "../logging/emitGatewayLog.js";
 
 export class DbGatewayClient {
   public readonly databaseProvider: string;
   public readonly dialect: DbDialect;
   private readonly provider: DbProvider;
   private readonly commandTimeoutSeconds: number;
-  private readonly logger: DbGatewayLogger | undefined;
 
   public constructor(
     provider: DbProvider,
-    commandTimeoutSeconds = 30,
-    logger?: DbGatewayLogger
+    commandTimeoutSeconds = 30
   ) {
     if (!provider) {
       throw new Error("DbProvider is required.");
@@ -52,19 +50,17 @@ export class DbGatewayClient {
     this.databaseProvider = provider.databaseProvider;
     this.dialect = provider.dialect;
     this.commandTimeoutSeconds = commandTimeoutSeconds >= 0 ? commandTimeoutSeconds : 30;
-    this.logger = logger;
   }
 
   public static create(
     settings: DbGatewayConfiguration,
     options?: {
       readonly registrations?: readonly DbProviderRegistration[];
-      readonly logger?: DbGatewayLogger;
     }
   ): DbGatewayClient {
     const factory = DbProviderRegistry.registerDatabaseProviders(settings, options?.registrations);
     const provider = factory();
-    return new DbGatewayClient(provider, settings.commandTimeoutSeconds, options?.logger);
+    return new DbGatewayClient(provider, settings.commandTimeoutSeconds);
   }
 
   public async execute<TResult>(
@@ -119,13 +115,13 @@ export class DbGatewayClient {
           signal
         );
       }
-      emitGatewayLog(this.logger, "debug", "gateway.execute", {
+      emitGatewayLog("debug", "gateway.execute", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "success"
       });
       return result;
     } catch (error) {
-      emitGatewayLog(this.logger, "error", "gateway.execute", {
+      emitGatewayLog("error", "gateway.execute", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
@@ -158,13 +154,13 @@ export class DbGatewayClient {
         params,
         signal
       );
-      emitGatewayLog(this.logger, "debug", "gateway.scalar", {
+      emitGatewayLog("debug", "gateway.scalar", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "success"
       });
       return result;
     } catch (error) {
-      emitGatewayLog(this.logger, "error", "gateway.scalar", {
+      emitGatewayLog("error", "gateway.scalar", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
@@ -233,14 +229,14 @@ export class DbGatewayClient {
           signal
         );
       }
-      emitGatewayLog(this.logger, "debug", "gateway.query", {
+      emitGatewayLog("debug", "gateway.query", {
         elapsedMs: Math.round(performance.now() - started),
         rowCount: results.length,
         outcome: "success"
       });
       return results;
     } catch (error) {
-      emitGatewayLog(this.logger, "error", "gateway.query", {
+      emitGatewayLog("error", "gateway.query", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
@@ -258,8 +254,7 @@ export class DbGatewayClient {
         conn,
         this.databaseProvider,
         this.dialect,
-        this.commandTimeoutSeconds,
-        this.logger
+        this.commandTimeoutSeconds
       );
     } catch (error) {
       await conn.close();

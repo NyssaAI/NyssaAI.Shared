@@ -2,19 +2,18 @@
 # Public interface:
 # `-- DbGatewayClient
 #     +-- begin_transaction()
-#     +-- create(settings, custom_registrations, logger)
+#     +-- create(settings, custom_registrations)
 #     +-- database_provider
 #     +-- dialect
 #     +-- execute(command_or_sql, params)
 #     +-- execute_command(command)
 #     +-- execute_transaction(operation)
-#     +-- new(provider, command_timeout_seconds, logger)
+#     +-- new(provider, command_timeout_seconds)
 #     +-- query(query_or_sql, params)
 #     +-- query_single(query_or_sql, params)
 #     `-- scalar(sql, params)
 """DbGatewayClient coordinating providers, ad-hoc execution, typed commands, and transaction scopes."""
 
-import logging
 import time
 from typing import Callable, Mapping, Sequence, TypeVar
 from nyssa_ai_dbgateway.types import DbDialect, DbGatewayConfiguration
@@ -27,7 +26,7 @@ from nyssa_ai_dbgateway.providers.db_provider_registration import DbProviderRegi
 from nyssa_ai_dbgateway.providers.db_provider_registry import DbProviderRegistry
 from nyssa_ai_dbgateway.gateway.db_command_executor import DbCommandExecutor
 from nyssa_ai_dbgateway.gateway.db_transaction_scope import DbTransactionScope
-from nyssa_ai_dbgateway.logging.db_gateway_logger import DbGatewayLogger, emit_gateway_log
+from nyssa_ai_dbgateway.logging.emit_gateway_log import emit_gateway_log
 
 T = TypeVar("T")
 TResult = TypeVar("TResult")
@@ -41,11 +40,9 @@ class DbGatewayClient:
         self,
         provider: DbProvider,
         command_timeout_seconds: int = 30,
-        logger: DbGatewayLogger | logging.Logger | None = None,
     ) -> None:
         self._provider = provider
         self._timeout = max(0, command_timeout_seconds)
-        self._logger = logger
 
     @property
     def database_provider(self) -> str:
@@ -59,11 +56,10 @@ class DbGatewayClient:
     def create(
         settings: DbGatewayConfiguration,
         custom_registrations: Sequence[DbProviderRegistration] | None = None,
-        logger: DbGatewayLogger | logging.Logger | None = None,
     ) -> "DbGatewayClient":
         factory = DbProviderRegistry.register_database_providers(settings, custom_registrations)
         provider = factory()
-        return DbGatewayClient(provider, settings.command_timeout_seconds, logger)
+        return DbGatewayClient(provider, settings.command_timeout_seconds)
 
     def execute(
         self,
@@ -80,7 +76,6 @@ class DbGatewayClient:
             else:
                 res = DbCommandExecutor.execute_non_query(conn, self.dialect, self._timeout, command_or_sql)
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "gateway.execute",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success"},
@@ -88,7 +83,6 @@ class DbGatewayClient:
             return res
         except Exception as err:
             emit_gateway_log(
-                self._logger,
                 "error",
                 "gateway.execute",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},
@@ -112,7 +106,6 @@ class DbGatewayClient:
         try:
             res = DbCommandExecutor.execute_scalar(conn, self.dialect, self._timeout, sql, params)
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "gateway.scalar",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success"},
@@ -120,7 +113,6 @@ class DbGatewayClient:
             return res
         except Exception as err:
             emit_gateway_log(
-                self._logger,
                 "error",
                 "gateway.scalar",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},
@@ -143,7 +135,6 @@ class DbGatewayClient:
             else:
                 rows = list(DbCommandExecutor.execute_query(conn, self.dialect, self._timeout, query_or_sql))
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "gateway.query",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success", "count": len(rows)},
@@ -151,7 +142,6 @@ class DbGatewayClient:
             return rows
         except Exception as err:
             emit_gateway_log(
-                self._logger,
                 "error",
                 "gateway.query",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},
@@ -177,7 +167,6 @@ class DbGatewayClient:
             self.database_provider,
             self.dialect,
             self._timeout,
-            self._logger,
         )
 
     def execute_transaction(self, operation: Callable[[DbTransaction], T]) -> T:
