@@ -11,7 +11,7 @@ import pytest
 from nyssa_ai_dbgateway.types import DbGatewayConfiguration
 from nyssa_ai_dbgateway.gateway.db_gateway_client import DbGatewayClient
 from nyssa_ai_dbgateway.validate_db_gateway_configuration import validate_db_gateway_configuration
-from nyssa_ai_dbgateway.logging.db_gateway_logger import redact_connection_string
+from nyssa_ai_dbgateway.logging.emit_gateway_log import redact_connection_string
 
 
 def test_validate_configuration_valid_passes() -> None:

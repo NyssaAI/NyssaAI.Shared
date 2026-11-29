@@ -6,14 +6,13 @@
 #     +-- dialect
 #     +-- execute(command_or_sql, params)
 #     +-- execute_command(command)
-#     +-- new(conn, provider_name, dialect, command_timeout_seconds, logger)
+#     +-- new(conn, provider_name, dialect, command_timeout_seconds)
 #     +-- query(query_or_sql, params)
 #     +-- query_single(query_or_sql, params)
 #     +-- rollback()
 #     `-- scalar(sql, params)
 """Scoped transaction implementation."""
 
-import logging
 import time
 from types import TracebackType
 from typing import Mapping, Sequence, TypeVar
@@ -23,7 +22,7 @@ from nyssa_ai_dbgateway.commands.db_non_query import DbNonQuery
 from nyssa_ai_dbgateway.commands.db_query import DbQuery
 from nyssa_ai_dbgateway.providers.db_connection_adapter import DbConnectionAdapter
 from nyssa_ai_dbgateway.gateway.db_command_executor import DbCommandExecutor
-from nyssa_ai_dbgateway.logging.db_gateway_logger import DbGatewayLogger, emit_gateway_log
+from nyssa_ai_dbgateway.logging.emit_gateway_log import emit_gateway_log
 
 TResult = TypeVar("TResult")
 TRow = TypeVar("TRow")
@@ -38,13 +37,11 @@ class DbTransactionScope:
         provider_name: str,
         dialect: DbDialect,
         command_timeout_seconds: int = 30,
-        logger: DbGatewayLogger | logging.Logger | None = None,
     ) -> None:
         self._conn = conn
         self._provider_name = provider_name
         self._dialect = dialect
         self._timeout = command_timeout_seconds
-        self._logger = logger
         self._completed = False
         self._failed = False
 
@@ -77,7 +74,6 @@ class DbTransactionScope:
             else:
                 res = DbCommandExecutor.execute_non_query(self._conn, self._dialect, self._timeout, command_or_sql)
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "tx.execute",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success"},
@@ -86,7 +82,6 @@ class DbTransactionScope:
         except Exception as err:
             self._failed = True
             emit_gateway_log(
-                self._logger,
                 "error",
                 "tx.execute",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},
@@ -108,7 +103,6 @@ class DbTransactionScope:
         try:
             res = DbCommandExecutor.execute_scalar(self._conn, self._dialect, self._timeout, sql, params)
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "tx.scalar",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success"},
@@ -117,7 +111,6 @@ class DbTransactionScope:
         except Exception as err:
             self._failed = True
             emit_gateway_log(
-                self._logger,
                 "error",
                 "tx.scalar",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},
@@ -138,7 +131,6 @@ class DbTransactionScope:
             else:
                 rows = list(DbCommandExecutor.execute_query(self._conn, self._dialect, self._timeout, query_or_sql))
             emit_gateway_log(
-                self._logger,
                 "debug",
                 "tx.query",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "success", "count": len(rows)},
@@ -147,7 +139,6 @@ class DbTransactionScope:
         except Exception as err:
             self._failed = True
             emit_gateway_log(
-                self._logger,
                 "error",
                 "tx.query",
                 {"elapsed_ms": (time.monotonic() - started) * 1000, "outcome": "failure"},

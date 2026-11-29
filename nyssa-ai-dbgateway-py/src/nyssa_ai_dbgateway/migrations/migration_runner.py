@@ -5,11 +5,10 @@
 #     +-- get_history()
 #     +-- migrate(target)
 #     +-- migrate_up()
-#     +-- new(provider, catalog, logger)
+#     +-- new(provider, catalog)
 #     `-- verify(strict)
 """Migration runner executing versioned database migrations."""
 
-import logging
 import time
 from nyssa_ai_dbgateway.providers.db_provider import DbProvider
 from nyssa_ai_dbgateway.migrations.migration_catalog import MigrationCatalog
@@ -22,7 +21,7 @@ from nyssa_ai_dbgateway.migrations.migrations_table_name import (
     SQL_LOCK_POSTGRES,
     SQL_UNLOCK_POSTGRES,
 )
-from nyssa_ai_dbgateway.logging.db_gateway_logger import DbGatewayLogger, emit_gateway_log
+from nyssa_ai_dbgateway.logging.emit_gateway_log import emit_gateway_log
 
 
 class MigrationRunner:
@@ -32,11 +31,9 @@ class MigrationRunner:
         self,
         provider: DbProvider,
         catalog: MigrationCatalog,
-        logger: DbGatewayLogger | logging.Logger | None = None,
     ) -> None:
         self._provider = provider
         self._catalog = catalog
-        self._logger = logger
 
     def get_history(self) -> list[tuple[int, str]]:
         """Return list of (number, fingerprint) applied so far."""
@@ -158,7 +155,6 @@ class MigrationRunner:
                         raise
 
             emit_gateway_log(
-                self._logger,
                 "info",
                 "migrations.migrate",
                 {
@@ -178,7 +174,6 @@ class MigrationRunner:
             )
         except Exception as err:
             emit_gateway_log(
-                self._logger,
                 "error",
                 "migrations.migrate",
                 {

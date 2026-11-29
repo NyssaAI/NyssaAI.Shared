@@ -9,7 +9,7 @@
 //     +-- execute(commandOrSql, paramsOrSignal, signal)
 //     +-- execute(sql, params, signal)
 //     +-- executeCommand(command, signal)
-//     +-- new(connection, databaseProvider, dialect, commandTimeoutSeconds, logger)
+//     +-- new(connection, databaseProvider, dialect, commandTimeoutSeconds)
 //     +-- query(query, signal)
 //     +-- query(queryOrSql, paramsOrSignal, signal)
 //     +-- query(sql, params, signal)
@@ -26,14 +26,13 @@ import type { DbNonQuery } from "../commands/DbNonQuery.js";
 import type { DbCommand } from "../commands/DbCommand.js";
 import type { DbQuery } from "../commands/DbQuery.js";
 import { DbCommandExecutor } from "./DbCommandExecutor.js";
-import { emitGatewayLog, type DbGatewayLogger } from "../logging/DbGatewayLogger.js";
+import { emitGatewayLog } from "../logging/emitGatewayLog.js";
 
 export class DbTransactionScope {
   public readonly databaseProvider: string;
   public readonly dialect: DbDialect;
   private readonly connection: DbConnectionAdapter;
   private readonly commandTimeoutSeconds: number;
-  private readonly logger: DbGatewayLogger | undefined;
 
   private isBusy = false;
   private failure: Error | null = null;
@@ -44,14 +43,12 @@ export class DbTransactionScope {
     connection: DbConnectionAdapter,
     databaseProvider: string,
     dialect: DbDialect,
-    commandTimeoutSeconds: number,
-    logger?: DbGatewayLogger
+    commandTimeoutSeconds: number
   ) {
     this.connection = connection;
     this.databaseProvider = databaseProvider;
     this.dialect = dialect;
     this.commandTimeoutSeconds = commandTimeoutSeconds;
-    this.logger = logger;
   }
 
   public async execute<TResult>(
@@ -107,14 +104,14 @@ export class DbTransactionScope {
           signal
         );
       }
-      emitGatewayLog(this.logger, "debug", "transaction.execute", {
+      emitGatewayLog("debug", "transaction.execute", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "success"
       });
       return result;
     } catch (error) {
       this.recordFailure(error instanceof Error ? error : new Error(String(error)));
-      emitGatewayLog(this.logger, "error", "transaction.execute", {
+      emitGatewayLog("error", "transaction.execute", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
@@ -148,14 +145,14 @@ export class DbTransactionScope {
         params,
         signal
       );
-      emitGatewayLog(this.logger, "debug", "transaction.scalar", {
+      emitGatewayLog("debug", "transaction.scalar", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "success"
       });
       return result;
     } catch (error) {
       this.recordFailure(error instanceof Error ? error : new Error(String(error)));
-      emitGatewayLog(this.logger, "error", "transaction.scalar", {
+      emitGatewayLog("error", "transaction.scalar", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
@@ -225,7 +222,7 @@ export class DbTransactionScope {
           signal
         );
       }
-      emitGatewayLog(this.logger, "debug", "transaction.query", {
+      emitGatewayLog("debug", "transaction.query", {
         elapsedMs: Math.round(performance.now() - started),
         rowCount: results.length,
         outcome: "success"
@@ -233,7 +230,7 @@ export class DbTransactionScope {
       return results;
     } catch (error) {
       this.recordFailure(error instanceof Error ? error : new Error(String(error)));
-      emitGatewayLog(this.logger, "error", "transaction.query", {
+      emitGatewayLog("error", "transaction.query", {
         elapsedMs: Math.round(performance.now() - started),
         outcome: "failure"
       }, error);
