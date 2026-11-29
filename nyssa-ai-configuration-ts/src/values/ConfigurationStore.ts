@@ -7,6 +7,7 @@
 //     +-- getAvailableSecretProviders()
 //     +-- getNamespace(namespace, signal)
 //     +-- list(namespace, signal)
+//     +-- listEntryMetadata(namespace, signal)
 //     +-- mergeSettings(namespace, value, signal)
 //     +-- move(namespace, key, destinationProvider, signal)
 //     +-- new(configurationDirectory, lockTimeoutMs, cipher, options)
@@ -19,6 +20,7 @@
 //     `-- setNamespace(namespace, value, signal)
 
 import * as path from "node:path";
+import { getLogger } from "@nyssa-ai/logging";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import type { ConfigurationAttempt } from "./ConfigurationAttempt.js";
 import { ConfigurationDocumentLocalFile } from "./ConfigurationDocumentLocalFile.js";
@@ -32,12 +34,15 @@ import type { ConfigurationRecoveryTokenProtector } from "../recovery/Configurat
 import type { ConfigurationRecoveryHandle } from "../recovery/ConfigurationRecoveryHandle.js";
 import type { ConfigurationRecoveryOutcome } from "../recovery/Types.js";
 import type { ConfigurationRemoval } from "./ConfigurationRemoval.js";
+import type { ConfigurationEntryMetadata } from "./ConfigurationEntryMetadata.js";
 import type { ConfigurationMove } from "./ConfigurationMove.js";
 import type { IConfigurationCipher } from "../encryption/IConfigurationCipher.js";
 import type { IVaultProvider } from "../vault/IVaultProvider.js";
 import type { OAuthOptions } from "../oauth/OAuthOptions.js";
 import type { IOAuthFlowClient } from "../oauth/IOAuthFlowClient.js";
 import type { IBrowserLauncher } from "../oauth/IBrowserLauncher.js";
+
+const storeLogger = getLogger("nyssa_ai_configuration.store");
 
 /**
  * ConfigurationStore maps namespace names to document files and transparently seals/unseals values,
@@ -118,20 +123,15 @@ export class ConfigurationStore {
     if (!readRes.ok) return readRes;
 
     const entry = readRes.value[key];
-    if (!entry) {
-      return fail(`No configuration entry exists at '${namespace}/${key}'.`, "NotFound");
-    }
+    if (!entry) return fail(`No configuration entry exists at '${namespace}/${key}'.`, "NotFound");
 
+    const providerName = this._resolver.normalizeProviderName(entry);
+    storeLogger.debug("Resolving configuration entry {namespace}/{key} via {provider}", { namespace, key, provider: providerName }, "store.get");
     return this._resolver.resolveEntryValue(namespace, key, entry, signal);
   }
 
   public async set(
-    namespace: string,
-    key: string,
-    value: unknown,
-    encrypted?: boolean,
-    provider?: string,
-    signal?: AbortSignal
+    namespace: string, key: string, value: unknown, encrypted?: boolean, provider?: string, signal?: AbortSignal
   ): Promise<Result<void>> {
     signal?.throwIfAborted();
     const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
@@ -197,23 +197,33 @@ export class ConfigurationStore {
     signal?.throwIfAborted();
     const validNs = ConfigurationDocumentLocalFile.validateSegment(namespace, "namespace");
     if (!validNs.ok) return validNs;
-
     const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
     if (!replayRes.ok) return replayRes;
-
-    const doc = this._resolver.getDocument(namespace);
-    const readRes = await doc.read(signal);
+    const readRes = await this._resolver.getDocument(namespace).read(signal);
     if (!readRes.ok) return readRes;
-
-    const sortedKeys = Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    return ok(sortedKeys);
+    return ok(Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   }
 
-  public async remove(
-    namespace: string,
-    key: string,
-    signal?: AbortSignal
-  ): Promise<Result<ConfigurationRemoval>> {
+  public async listEntryMetadata(namespace: string, signal?: AbortSignal): Promise<Result<readonly ConfigurationEntryMetadata[]>> {
+    signal?.throwIfAborted();
+    const validNs = ConfigurationDocumentLocalFile.validateSegment(namespace, "namespace");
+    if (!validNs.ok) return validNs;
+    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
+    if (!replayRes.ok) return replayRes;
+    const readRes = await this._resolver.getDocument(namespace).read(signal);
+    if (!readRes.ok) return readRes;
+    const keys = Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return ok(
+      keys.map((key) => {
+        const entry = readRes.value[key]!;
+        const normalized = this._resolver.normalizeProviderName(entry);
+        const isLiteral = normalized === "Default" || normalized === "literal";
+        return { key, provider: isLiteral ? "plaintext" : normalized, isSecret: Boolean(entry.encrypted) || !isLiteral, reauthRequired: Boolean(entry.reauth_required) };
+      })
+    );
+  }
+
+  public async remove(namespace: string, key: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>> {
     signal?.throwIfAborted();
     const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
     if (!validRes.ok) return validRes;
@@ -256,12 +266,7 @@ export class ConfigurationStore {
     return ok({ remoteValueRemains });
   }
 
-  public async move(
-    namespace: string,
-    key: string,
-    destinationProvider: string,
-    signal?: AbortSignal
-  ): Promise<ConfigurationAttempt<ConfigurationMove>> {
+  public async move(namespace: string, key: string, destinationProvider: string, signal?: AbortSignal): Promise<ConfigurationAttempt<ConfigurationMove>> {
     return this._mover.move(namespace, key, destinationProvider, signal);
   }
 
@@ -277,12 +282,7 @@ export class ConfigurationStore {
     return this._namespaceHandler.mergeSettings<T>(namespace, value, signal);
   }
 
-  public async authorize(
-    namespace: string,
-    key: string,
-    options: OAuthOptions,
-    signal?: AbortSignal
-  ): Promise<Result<void>> {
+  public async authorize(namespace: string, key: string, options: OAuthOptions, signal?: AbortSignal): Promise<Result<void>> {
     signal?.throwIfAborted();
     const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
     if (!validRes.ok) return validRes;

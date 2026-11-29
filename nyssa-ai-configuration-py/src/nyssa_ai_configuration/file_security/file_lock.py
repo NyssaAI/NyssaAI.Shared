@@ -2,7 +2,7 @@
 # Public interface:
 # `-- FileLock
 #     +-- acquire()
-#     +-- new(target_file_path, timeout_ms, logger, clock)
+#     +-- new(target_file_path, timeout_ms, clock)
 #     `-- release()
 """Persistent cross-process and in-process file lock manager."""
 
@@ -18,7 +18,7 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
+from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
 from nyssa_ai_result import Result, fail, ok
 
 _IN_PROCESS_LOCKS_GUARD = threading.Lock()
@@ -42,14 +42,12 @@ class FileLock:
         self,
         target_file_path: str | Path,
         timeout_ms: int = 10000,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Initialize lock for target_file_path with timeout_ms, optional logger, and monotonic clock."""
+        """Initialize lock for target_file_path with timeout_ms and monotonic clock."""
         self.target_path = Path(target_file_path).resolve()
         self.lock_path = self.target_path.with_name(f"{self.target_path.name}.lock")
         self.timeout_ms = timeout_ms
-        self._logger = logger
         self._clock = clock
         self._fd: int | None = None
         self._thread_lock = _get_in_process_lock(self.lock_path)
@@ -68,9 +66,8 @@ class FileLock:
 
         if not self._thread_lock.acquire(timeout=timeout_sec if timeout_sec > 0 else -1):
             elapsed_ms = (self._clock() - start_time) * 1000.0
-            if self._logger is not None:
-                self._logger.degraded("file_lock.acquire", "lock.contention", elapsed_ms, "filesystem", 1)
-                self._logger.completed("file_lock.acquire", "failure", elapsed_ms, "lock.timeout", "filesystem", 1)
+            ConfigurationLog.degraded("file_lock.acquire", "lock.contention", elapsed_ms, "filesystem", 1)
+            ConfigurationLog.completed("file_lock.acquire", "failure", elapsed_ms, "lock.timeout", "filesystem", 1)
             return fail(
                 f"Timed out acquiring in-process lock on '{self.lock_path}' after {self.timeout_ms}ms.",
                 "Unavailable",
@@ -90,8 +87,8 @@ class FileLock:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self._fd = fd
                 elapsed_ms = (self._clock() - start_time) * 1000.0
-                if attempts > 1 and self._logger is not None:
-                    self._logger.degraded("file_lock.acquire", "lock.retries", elapsed_ms, "filesystem", attempts)
+                if attempts > 1:
+                    ConfigurationLog.degraded("file_lock.acquire", "lock.retries", elapsed_ms, "filesystem", attempts)
                 return ok(None)
             except (BlockingIOError, PermissionError, OSError) as exc:
                 if fd is not None:
@@ -102,15 +99,14 @@ class FileLock:
                 elapsed = self._clock() - start_time
                 if elapsed >= timeout_sec:
                     self._release_thread_lock()
-                    if self._logger is not None:
-                        self._logger.completed(
-                            "file_lock.acquire",
-                            "failure",
-                            elapsed * 1000.0,
-                            "lock.timeout",
-                            "filesystem",
-                            attempts,
-                        )
+                    ConfigurationLog.completed(
+                        "file_lock.acquire",
+                        "failure",
+                        elapsed * 1000.0,
+                        "lock.timeout",
+                        "filesystem",
+                        attempts,
+                    )
                     return fail(
                         f"Timed out acquiring lock on '{self.lock_path}' after {self.timeout_ms}ms.",
                         "Unavailable",

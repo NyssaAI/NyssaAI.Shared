@@ -19,7 +19,6 @@ import { KeyringSystemdCreds } from "./keyring/KeyringSystemdCreds.js";
 import { ConfigurationCipherAesGcm } from "./encryption/ConfigurationCipherAesGcm.js";
 import { ConfigurationRecoveryTokenProtector } from "./recovery/ConfigurationRecoveryTokenProtector.js";
 import { ConfigurationStore } from "./values/ConfigurationStore.js";
-import { NullConfigurationLogger } from "./logging/NullConfigurationLogger.js";
 import { ProtectedFileSystem } from "./fileSecurity/ProtectedFileSystem.js";
 import { DirectorySafety } from "./fileSecurity/DirectorySafety.js";
 import { VaultProviderFactoryBitwarden } from "./vault/bitwarden/VaultProviderFactoryBitwarden.js";
@@ -31,7 +30,6 @@ import type { IVaultProviderFactory } from "./vault/IVaultProviderFactory.js";
 import type { VaultOptions } from "./manifest/VaultOptions.js";
 import type { VaultManifestEntry } from "./manifest/VaultManifestEntry.js";
 import type { OAuthOptions } from "./oauth/OAuthOptions.js";
-import type { IConfigurationLogger } from "./logging/IConfigurationLogger.js";
 
 /**
  * ConfigurationBootstrap resolves manifest sections, verifies directory safety,
@@ -45,7 +43,6 @@ export class ConfigurationBootstrap {
       readonly applicationName: string;
       readonly configurationDirectory: string;
       readonly store: ConfigurationStore;
-      readonly logger: IConfigurationLogger;
       readonly keyring: IKeyring;
     }>
   > {
@@ -64,7 +61,6 @@ export class ConfigurationBootstrap {
       return codeVaultsRes;
     }
 
-    const logger = resolvedOptions.logger ?? new NullConfigurationLogger();
     const manifestPath =
       resolvedOptions.configManifest && resolvedOptions.configManifest.trim().length > 0
         ? path.resolve(resolvedOptions.configManifest)
@@ -81,7 +77,7 @@ export class ConfigurationBootstrap {
       lockTimeoutMs = resolvedOptions.lockTimeoutMs ?? readRes.value.lockTimeoutMs;
       manifestKeyVaults = readRes.value.keyVaults ?? {};
       namespaceFiles = readRes.value.namespaceFiles ?? {};
-    } else if (readRes.category === "NotFound") {
+    } else if (readRes.category === "NotFound" && (resolvedOptions.autoProvisionApplication ?? true)) {
       const defaultDir =
         resolvedOptions.configDirectory && resolvedOptions.configDirectory.trim().length > 0
           ? path.resolve(resolvedOptions.configDirectory)
@@ -222,7 +218,6 @@ export class ConfigurationBootstrap {
       applicationName,
       configurationDirectory: configDir,
       store,
-      logger,
       keyring
     });
   }

@@ -1,7 +1,7 @@
 ---
 id: F-001
 phase: 0
-status: planned
+status: complete
 ---
 
 # F-001 Protected File System & Cross-Process Locking

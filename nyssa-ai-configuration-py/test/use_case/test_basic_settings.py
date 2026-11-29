@@ -2,18 +2,19 @@
 # Public interface:
 # +-- test_aes_local_encrypts_on_disk_preserves_provider_and_never_logs_canary_secret(tmp_path)
 # +-- test_default_bootstrap_provisions_manifest_and_keyring_matching_platform_spec(tmp_path)
+# +-- test_first_run_bootstrap_preserves_preexisting_root_key_vaults(tmp_path)
 # +-- test_list_sorts_by_utf16_code_unit_ordinal_order(tmp_path)
 # `-- test_plaintext_crud_persists_across_fresh_client_and_rejects_provider_change(tmp_path)
 """Use-case tests for F-001 bootstrap, F-101 plaintext settings, and F-103 local AES-256-GCM secrets."""
 
 import json
+import logging
 from pathlib import Path
 
 from nyssa_ai_configuration import (
     BootstrapOptions,
     Configuration,
     ConfigurationClient,
-    ConfigurationLog,
     ConfigurationMaintainer,
     ConfigurationManifestWriter,
     ConfigurationOAuthWriter,
@@ -111,48 +112,59 @@ def test_aes_local_encrypts_on_disk_preserves_provider_and_never_logs_canary_sec
     manifest_path = str(tmp_path / "config-manifest.json")
     store_dir = tmp_path / "store"
     keyring = KeyringInMemory()
-    log_lines: list[str] = []
-    logger = ConfigurationLog(sink=log_lines.append, debug_enabled=True)
+    records: list[logging.LogRecord] = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    pkg_logger = logging.getLogger("nyssa_ai_configuration")
+    prev_level = pkg_logger.level
+    handler = _CaptureHandler()
+    pkg_logger.addHandler(handler)
+    pkg_logger.setLevel(logging.DEBUG)
     canary = "CANARY-SUPER-SECRET-998877"
 
-    created = ConfigurationClient.create(
-        BootstrapOptions(
-            application_name="nyssa-app",
-            configuration_directory=str(store_dir),
-            manifest_path=manifest_path,
-        ),
-        keyring=keyring,
-        logger=logger,
-    )
-    assert created.ok
-    client = created.value
+    try:
+        created = ConfigurationClient.create(
+            BootstrapOptions(
+                application_name="nyssa-app",
+                configuration_directory=str(store_dir),
+                manifest_path=manifest_path,
+            ),
+            keyring=keyring,
+        )
+        assert created.ok
+        client = created.value
 
-    assert client.set("database", "password", canary, provider="aesLocal").ok
+        assert client.set("database", "password", canary, provider="aesLocal").ok
 
-    raw_doc = (store_dir / "database.json").read_text(encoding="utf-8")
-    assert canary not in raw_doc
-    parsed_doc = json.loads(raw_doc)
-    assert parsed_doc["password"]["provider"] == "aesLocal"
-    assert parsed_doc["password"]["encrypted"] is True
+        raw_doc = (store_dir / "database.json").read_text(encoding="utf-8")
+        assert canary not in raw_doc
+        parsed_doc = json.loads(raw_doc)
+        assert parsed_doc["password"]["provider"] == "aesLocal"
+        assert parsed_doc["password"]["encrypted"] is True
 
-    # Updating without specifying provider preserves aesLocal
-    updated_canary = "CANARY-ROTATED-SECRET-112233"
-    assert client.set("database", "password", updated_canary).ok
+        # Updating without specifying provider preserves aesLocal
+        updated_canary = "CANARY-ROTATED-SECRET-112233"
+        assert client.set("database", "password", updated_canary).ok
 
-    observer_res = ConfigurationClient.create(
-        BootstrapOptions(application_name="nyssa-app", manifest_path=manifest_path),
-        keyring=keyring,
-        logger=logger,
-    )
-    assert observer_res.ok
-    read_back = observer_res.value.get("database", "password")
-    assert read_back.ok
-    assert read_back.value == updated_canary
+        observer_res = ConfigurationClient.create(
+            BootstrapOptions(application_name="nyssa-app", manifest_path=manifest_path),
+            keyring=keyring,
+        )
+        assert observer_res.ok
+        read_back = observer_res.value.get("database", "password")
+        assert read_back.ok
+        assert read_back.value == updated_canary
+    finally:
+        pkg_logger.removeHandler(handler)
+        pkg_logger.setLevel(prev_level)
 
-    joined_logs = "\n".join(log_lines)
-    assert canary not in joined_logs
-    assert updated_canary not in joined_logs
-    assert any(json.loads(line)["operation"] == "store.set" for line in log_lines)
+    serialized_logs = json.dumps([r.__dict__ for r in records], default=str)
+    assert canary not in serialized_logs
+    assert updated_canary not in serialized_logs
+    assert any(getattr(r, "operation", None) == "store.set" for r in records)
 
 
 def test_list_sorts_by_utf16_code_unit_ordinal_order(tmp_path: Path) -> None:

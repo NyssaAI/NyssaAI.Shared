@@ -4,9 +4,11 @@
 //     +-- get(namespace, key, signal)
 //     +-- getAs(namespace, key, signal)
 //     +-- getNamespace(namespace, signal)
-//     `-- list(namespace, signal)
+//     +-- list(namespace, signal)
+//     `-- listEntryMetadata(namespace, signal)
 
 import { type Result } from "@nyssa-ai/result";
+import type { ConfigurationEntryMetadata } from "./values/ConfigurationEntryMetadata.js";
 
 /**
  * ConfigurationReader provides read-only access to settings, secrets, and OAuth access tokens.
@@ -31,4 +33,12 @@ export interface ConfigurationReader {
    * Lists all keys in a namespace in strict ordinal code-unit order without decrypting values.
    */
   list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>>;
+
+  /**
+   * Lists entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values.
+   */
+  listEntryMetadata(
+    namespace: string,
+    signal?: AbortSignal
+  ): Promise<Result<readonly ConfigurationEntryMetadata[]>>;
 }

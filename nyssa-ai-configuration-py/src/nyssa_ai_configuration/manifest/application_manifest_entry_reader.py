@@ -41,6 +41,8 @@ class ApplicationManifestEntryReader:
         if not files_res.ok:
             return files_res
 
+        raw_shared = section.get("sharedNamespaces")
+        shared_tuple = tuple(str(name) for name in raw_shared) if isinstance(raw_shared, list) else ()
         resolved_dir = (
             Path(config_dir).resolve()
             if os.path.isabs(config_dir)
@@ -50,4 +52,5 @@ class ApplicationManifestEntryReader:
             configuration_directory=str(resolved_dir),
             lock_timeout_ms=timeout_res.value,
             namespace_files=files_res.value,
+            shared_namespaces=shared_tuple,
         ))

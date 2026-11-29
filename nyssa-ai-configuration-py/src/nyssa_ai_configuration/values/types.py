@@ -1,5 +1,10 @@
-# Responsibility: Define immutable configuration value entry and removal outcome records.
+# Responsibility: Define immutable configuration value entry, metadata, and removal outcome records.
 # Public interface:
+# +-- ConfigurationEntryMetadata
+# |   +-- is_secret
+# |   +-- key
+# |   +-- provider
+# |   `-- reauth_required
 # +-- ConfigurationRemoval
 # |   `-- remote_value_remains
 # `-- ConfigurationValue
@@ -9,7 +14,7 @@
 #     +-- provider
 #     +-- reauth_required
 #     `-- value
-"""Value and removal records for ConfigurationStore."""
+"""Value, metadata, and removal records for ConfigurationStore."""
 
 from dataclasses import dataclass
 
@@ -35,3 +40,13 @@ class ConfigurationRemoval:
     """Outcome of removing a configuration entry."""
 
     remote_value_remains: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationEntryMetadata:
+    """Non-sensitive metadata describing one stored configuration entry without resolving or decrypting its value."""
+
+    key: str
+    provider: str
+    is_secret: bool = False
+    reauth_required: bool = False

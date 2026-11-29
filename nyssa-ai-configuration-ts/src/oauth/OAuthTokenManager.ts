@@ -12,6 +12,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { getLogger } from "@nyssa-ai/logging";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import { ProtectedFileSystem } from "../fileSecurity/ProtectedFileSystem.js";
 import { OAuthGrantCodec } from "./OAuthGrantCodec.js";
@@ -21,6 +22,8 @@ import type { OAuthOptions } from "./OAuthOptions.js";
 import type { IOAuthFlowClient } from "./IOAuthFlowClient.js";
 import type { IBrowserLauncher } from "./IBrowserLauncher.js";
 import { OAuthLoopbackFlowClient } from "./OAuthLoopbackFlowClient.js";
+
+const oauthLogger = getLogger("nyssa_ai_configuration.oauth");
 
 /**
  * OAuthTokenManager coordinates PKCE S256 sign-in, 5-minute expiry window refresh,
@@ -221,46 +224,31 @@ export class OAuthTokenManager {
     }
 
     const grantRes = OAuthGrantCodec.decodeGrant(openRes.value, namespace, key);
-    if (!grantRes.ok) {
-      return grantRes;
-    }
+    if (!grantRes.ok) return grantRes;
     const grant = grantRes.value;
-
-    const nowMs = this._clock();
-    if (grant.expiresAtMs > nowMs + OAuthTokenManager.REFRESH_WINDOW_MS) {
+    if (grant.expiresAtMs > this._clock() + OAuthTokenManager.REFRESH_WINDOW_MS) {
       return ok(grant.accessToken);
     }
-
     if (!this._flowClient) {
       return fail("Cannot refresh OAuth token: no IOAuthFlowClient configured.", "Unavailable");
     }
 
     const refreshRes = await this._flowClient.refreshToken(
-      {
-        tokenEndpoint: grant.tokenEndpoint,
-        clientId: grant.clientId,
-        refreshToken: grant.refreshToken,
-        scopes: grant.scopes
-      },
+      { tokenEndpoint: grant.tokenEndpoint, clientId: grant.clientId, refreshToken: grant.refreshToken, scopes: grant.scopes },
       signal
     );
     signal?.throwIfAborted();
 
     if (!refreshRes.ok) {
       if (refreshRes.message.includes("invalid_grant") || refreshRes.category === "Forbidden") {
-        const markedEntry: ConfigurationValue = {
-          ...activeEntry,
-          reauth_required: true
-        };
-        await persistEntry(markedEntry);
-        return fail(
-          `oauth: refresh token for '${namespace}/${key}' was rejected (invalid_grant); interactive re-authorization is required.`,
-          "Forbidden"
-        );
+        oauthLogger.warn("OAuth refresh token rejected for {namespace}/{key}; interactive re-authorization required", { namespace, key, code: "oauth.invalid_grant" }, "oauth.refresh");
+        await persistEntry({ ...activeEntry, reauth_required: true });
+        return fail(`oauth: refresh token for '${namespace}/${key}' was rejected (invalid_grant); interactive re-authorization is required.`, "Forbidden");
       }
       return refreshRes;
     }
 
+    oauthLogger.debug("OAuth token refreshed for {namespace}/{key}", { namespace, key }, "oauth.refresh");
     const updatedAccessToken = refreshRes.value.accessToken;
     const updatedPayload = OAuthGrantCodec.encodeGrant({
       ...grant,
@@ -270,9 +258,7 @@ export class OAuthTokenManager {
     });
 
     const sealedRotated = this._cipher.seal(updatedPayload, namespace, key);
-    if (!sealedRotated.ok) {
-      return sealedRotated;
-    }
+    if (!sealedRotated.ok) return sealedRotated;
 
     const rotatedEntry: ConfigurationValue = {
       value: sealedRotated.value,
@@ -283,14 +269,10 @@ export class OAuthTokenManager {
 
     this._heldGrants.set(`${namespace}/${key}`, rotatedEntry);
     const pendingRes = this.writePendingGrant(namespace, key, rotatedEntry);
-    if (!pendingRes.ok) {
-      return pendingRes;
-    }
+    if (!pendingRes.ok) return pendingRes;
 
     const publishRes = await persistEntry(rotatedEntry);
-    if (!publishRes.ok) {
-      return publishRes;
-    }
+    if (!publishRes.ok) return publishRes;
 
     this.deletePendingGrant(namespace, key);
     return ok(updatedAccessToken);

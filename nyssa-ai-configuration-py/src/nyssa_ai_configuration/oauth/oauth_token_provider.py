@@ -5,7 +5,7 @@
 #     +-- clear_held(namespace, key)
 #     +-- decode_token(raw_json)
 #     +-- encode_token(token)
-#     +-- new(cipher, flow_client, browser_launcher, now, logger, clock)
+#     +-- new(cipher, flow_client, browser_launcher, now, clock)
 #     +-- read_access_token(namespace, key, entry, document)
 #     `-- reauthorize(namespace, key, document, browser_launcher)
 """OAuth token storage provider implementing F-202 refresh and held-grant durability."""
@@ -17,7 +17,7 @@ import time
 from typing import Final
 
 from nyssa_ai_configuration.encryption.configuration_cipher import ConfigurationCipher
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
+from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
 from nyssa_ai_configuration.oauth.browser_launcher import BrowserLauncher
 from nyssa_ai_configuration.oauth.oauth_flow_client import OauthFlowClient
 from nyssa_ai_configuration.oauth.types import OAuthHeldGrant, OAuthOptions, OAuthToken
@@ -39,15 +39,13 @@ class OauthTokenProvider:
         flow_client: OauthFlowClient | None = None,
         browser_launcher: BrowserLauncher | None = None,
         now: Callable[[], datetime] | None = None,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Initialize with cipher, OAuth flow client, optional browser launcher, UTC clock, and logger."""
+        """Initialize with cipher, OAuth flow client, optional browser launcher, and UTC clock."""
         self._cipher = cipher
         self._flow_client = flow_client or OauthFlowClient(now=now or (lambda: datetime.now(UTC)))
         self._browser_launcher = browser_launcher
         self._now = now or self._flow_client.now
-        self._logger = logger
         self._clock = clock
         self._held_grants: dict[str, OAuthHeldGrant] = {}
 
@@ -302,9 +300,8 @@ class OauthTokenProvider:
                     if retry_res.category == "Conflict":
                         return retry_res
                 self._held_grants[f"{namespace}/{key}"] = held
-                if self._logger is not None:
-                    elapsed_ms = (self._clock() - started) * 1000.0
-                    self._logger.degraded("oauth.refresh", "oauth.held_in_memory", elapsed_ms, "filesystem", 3)
+                elapsed_ms = (self._clock() - started) * 1000.0
+                ConfigurationLog.degraded("oauth.refresh", "oauth.held_in_memory", elapsed_ms, "filesystem", 3)
             return mod_res
 
         return ok(refreshed_token_box[0].access_token)

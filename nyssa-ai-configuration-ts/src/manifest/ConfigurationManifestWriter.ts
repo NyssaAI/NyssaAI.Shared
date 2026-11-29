@@ -2,6 +2,7 @@
 // Public interface:
 // `-- ConfigurationManifestWriter
 //     +-- DEFAULT_LOCK_TIMEOUT_MS
+//     +-- prepareForDisk(manifest)
 //     +-- removeVault(manifestPath, vaultName, lockTimeoutMs)
 //     +-- setConfigurationDirectory(manifestPath, applicationName, configurationDirectory, lockTimeoutMs)
 //     `-- setVault(manifestPath, vault, options)
@@ -238,7 +239,7 @@ export class ConfigurationManifestWriter {
     });
   }
 
-  private static prepareForDisk(manifest: ConfigurationManifest): Record<string, unknown> {
+  public static prepareForDisk(manifest: ConfigurationManifest): Record<string, unknown> {
     const diskVaults: Record<string, Record<string, unknown>> = {};
     for (const [vaultName, entry] of Object.entries(manifest.keyVaults ?? {})) {
       const settings = entry.settings ?? {};

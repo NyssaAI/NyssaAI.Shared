@@ -1,11 +1,13 @@
-# Responsibility: Define immutable manifest, vault option, and bootstrap option data structures.
+# Responsibility: Define immutable manifest, vault option, bootstrap option, and manifest-admin metadata structures.
 # Public interface:
 # +-- ApplicationManifestEntry
 # |   +-- configuration_directory
 # |   +-- lock_timeout_ms
-# |   `-- namespace_files
+# |   +-- namespace_files
+# |   `-- shared_namespaces
 # +-- BootstrapOptions
 # |   +-- application_name
+# |   +-- auto_provision_application
 # |   +-- configuration_directory
 # |   +-- home_directory
 # |   +-- key_vault
@@ -18,10 +20,31 @@
 # |   +-- key_vaults
 # |   +-- namespace_registry
 # |   `-- version
+# +-- ManifestApplicationInfo
+# |   +-- configuration_directory
+# |   +-- lock_timeout_ms
+# |   +-- name
+# |   `-- shared_namespaces
+# +-- ManifestNamespaceInfo
+# |   +-- exists_on_disk
+# |   +-- is_shared
+# |   `-- namespace
 # +-- ManifestSecretEnvelope
 # |   +-- encrypted
 # |   +-- provider
 # |   `-- value
+# +-- ManifestSnapshot
+# |   +-- applications
+# |   +-- key_vaults
+# |   `-- namespace_registry
+# +-- ManifestVaultInfo
+# |   +-- cache_ttl_seconds
+# |   +-- credential
+# |   +-- endpoint
+# |   +-- kind
+# |   +-- name
+# |   +-- secret_key_names
+# |   `-- settings
 # +-- VaultManifestEntry
 # |   +-- cache_ttl_seconds
 # |   +-- credential
@@ -86,6 +109,7 @@ class ApplicationManifestEntry:
     configuration_directory: str
     lock_timeout_ms: int = 10000
     namespace_files: Mapping[str, str] = field(default_factory=dict)
+    shared_namespaces: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +119,47 @@ class ConfigurationManifestDocument:
     version: int = 1
     applications: Mapping[str, ApplicationManifestEntry] = field(default_factory=dict)
     key_vaults: Mapping[str, VaultManifestEntry] = field(default_factory=dict)
+    namespace_registry: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestApplicationInfo:
+    """Non-sensitive metadata describing one application entry in a configuration manifest."""
+
+    name: str
+    configuration_directory: str
+    lock_timeout_ms: int | None = None
+    shared_namespaces: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestVaultInfo:
+    """Non-sensitive metadata describing a shared root keyVaults entry without exposing secret values."""
+
+    name: str
+    kind: str
+    endpoint: str | None = None
+    credential: str | None = None
+    cache_ttl_seconds: int | None = None
+    settings: Mapping[str, str] = field(default_factory=dict)
+    secret_key_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestNamespaceInfo:
+    """Non-sensitive summary of a configuration namespace belonging to or shared with an application."""
+
+    namespace: str
+    is_shared: bool = False
+    exists_on_disk: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestSnapshot:
+    """Read-only snapshot of a configuration manifest's non-sensitive metadata."""
+
+    applications: tuple[ManifestApplicationInfo, ...] = ()
+    key_vaults: tuple[ManifestVaultInfo, ...] = ()
     namespace_registry: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -110,3 +175,4 @@ class BootstrapOptions:
     key_vault: VaultOptions | None = None
     key_vaults: Sequence[VaultOptions] = ()
     systemd_credential_name: str | None = None
+    auto_provision_application: bool = True

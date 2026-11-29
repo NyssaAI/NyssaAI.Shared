@@ -11,6 +11,7 @@
 //     +-- getNamespace(namespace, signal)
 //     +-- initialize(options)
 //     +-- list(namespace, signal)
+//     +-- listEntryMetadata(namespace, signal)
 //     +-- mergeSettings(namespace, value, signal)
 //     +-- move(namespace, key, destinationProvider, signal)
 //     +-- reauthorize(namespace, key, signal)
@@ -35,12 +36,13 @@ import type { IConfiguration } from "./IConfiguration.js";
 import type { SetOptions } from "./SetOptions.js";
 import type { ConfigurationOptions } from "./ConfigurationOptions.js";
 import type { ConfigurationRemoval } from "./values/ConfigurationRemoval.js";
+import type { ConfigurationEntryMetadata } from "./values/ConfigurationEntryMetadata.js";
 import type { ConfigurationMove } from "./values/ConfigurationMove.js";
 import type { OAuthOptions } from "./oauth/OAuthOptions.js";
 import type { ConfigurationRecoveryHandle } from "./recovery/ConfigurationRecoveryHandle.js";
 import type { ConfigurationRecoveryOutcome } from "./recovery/Types.js";
-import type { IConfigurationLogger } from "./logging/IConfigurationLogger.js";
 import type { LogRecord } from "./logging/LogRecord.js";
+import { emitConfigurationLog } from "./logging/emitConfigurationLog.js";
 import type { CaptureSecretOptions } from "./CaptureSecretOptions.js"; import type { SecretReceipt } from "./SecretReceipt.js"; import type { SecretPromptRequest } from "./secretInput/SecretPromptRequest.js";
 import { AdaptiveSecretInputProvider } from "./secretInput/AdaptiveSecretInputProvider.js";
 
@@ -49,23 +51,20 @@ import { AdaptiveSecretInputProvider } from "./secretInput/AdaptiveSecretInputPr
  * OAuth 2.0 PKCE credentials, and cross-process namespace documents.
  */
 export class ConfigurationClient {
-  private static readonly CLIENT_VERSION = "0.3.1";
+  private static readonly CLIENT_VERSION = "0.10.0";
 
   public readonly applicationName: string;
   public readonly configurationDirectory: string;
   private readonly _store: ConfigurationStore;
-  private readonly _logger: IConfigurationLogger;
 
   private constructor(
     applicationName: string,
     configurationDirectory: string,
-    store: ConfigurationStore,
-    logger: IConfigurationLogger
+    store: ConfigurationStore
   ) {
     this.applicationName = applicationName;
     this.configurationDirectory = configurationDirectory;
     this._store = store;
-    this._logger = logger;
   }
 
   /**
@@ -77,8 +76,8 @@ export class ConfigurationClient {
       return bootRes;
     }
 
-    const { applicationName, configurationDirectory, store, logger } = bootRes.value;
-    return ok(new ConfigurationClient(applicationName, configurationDirectory, store, logger));
+    const { applicationName, configurationDirectory, store } = bootRes.value;
+    return ok(new ConfigurationClient(applicationName, configurationDirectory, store));
   }
 
   /**
@@ -177,113 +176,52 @@ export class ConfigurationClient {
     });
   }
 
-  public async set(
-    namespace: string,
-    key: string,
-    value: string,
-    options?: SetOptions,
-    signal?: AbortSignal
-  ): Promise<Result<void>> {
-    return this.executeLogged("set", async () => {
-      return this._store.set(
-        namespace,
-        key,
-        value,
-        options?.encrypted,
-        options?.provider,
-        signal
-      );
-    });
+  public async set(namespace: string, key: string, value: string, options?: SetOptions, signal?: AbortSignal): Promise<Result<void>> {
+    return this.executeLogged("set", async () => this._store.set(namespace, key, value, options?.encrypted, options?.provider, signal));
   }
 
-  public async setAs<T>(
-    namespace: string,
-    key: string,
-    value: T,
-    options?: SetOptions,
-    signal?: AbortSignal
-  ): Promise<Result<void>> {
-    return this.executeLogged("setAs", async () => {
-      return this._store.set(
-        namespace,
-        key,
-        value,
-        options?.encrypted,
-        options?.provider,
-        signal
-      );
-    });
+  public async setAs<T>(namespace: string, key: string, value: T, options?: SetOptions, signal?: AbortSignal): Promise<Result<void>> {
+    return this.executeLogged("setAs", async () => this._store.set(namespace, key, value, options?.encrypted, options?.provider, signal));
   }
 
   public async setNamespace<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>> {
-    return this.executeLogged("setNamespace", async () => {
-      return this._store.setNamespace<T>(namespace, value, signal);
-    });
+    return this.executeLogged("setNamespace", async () => this._store.setNamespace<T>(namespace, value, signal));
   }
 
   public async mergeSettings<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>> {
-    return this.executeLogged("mergeSettings", async () => {
-      return this._store.mergeSettings<T>(namespace, value, signal);
-    });
+    return this.executeLogged("mergeSettings", async () => this._store.mergeSettings<T>(namespace, value, signal));
   }
 
   public async list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>> {
-    return this.executeLogged("list", async () => {
-      return this._store.list(namespace, signal);
-    });
+    return this.executeLogged("list", async () => this._store.list(namespace, signal));
   }
 
-  public async remove(
-    namespace: string,
-    key: string,
-    signal?: AbortSignal
-  ): Promise<Result<ConfigurationRemoval>> {
-    return this.executeLogged("remove", async () => {
-      return this._store.remove(namespace, key, signal);
-    });
+  public async listEntryMetadata(namespace: string, signal?: AbortSignal): Promise<Result<readonly ConfigurationEntryMetadata[]>> {
+    return this.executeLogged("listEntryMetadata", async () => this._store.listEntryMetadata(namespace, signal));
   }
 
-  public async move(
-    namespace: string,
-    key: string,
-    destinationProvider: string,
-    signal?: AbortSignal
-  ): Promise<ConfigurationAttempt<ConfigurationMove>> {
-    return this.executeLogged("move", async () => {
-      return this._store.move(namespace, key, destinationProvider, signal);
-    });
+  public async remove(namespace: string, key: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>> {
+    return this.executeLogged("remove", async () => this._store.remove(namespace, key, signal));
   }
 
-  public async authorize(
-    namespace: string,
-    key: string,
-    options: OAuthOptions,
-    signal?: AbortSignal
-  ): Promise<Result<void>> {
-    return this.executeLogged("authorize", async () => {
-      return this._store.authorize(namespace, key, options, signal);
-    });
+  public async move(namespace: string, key: string, destinationProvider: string, signal?: AbortSignal): Promise<ConfigurationAttempt<ConfigurationMove>> {
+    return this.executeLogged("move", async () => this._store.move(namespace, key, destinationProvider, signal));
+  }
+
+  public async authorize(namespace: string, key: string, options: OAuthOptions, signal?: AbortSignal): Promise<Result<void>> {
+    return this.executeLogged("authorize", async () => this._store.authorize(namespace, key, options, signal));
   }
 
   public async authorizeProvider(providerName: string, signal?: AbortSignal): Promise<Result<void>> {
-    return this.executeLogged("authorizeProvider", async () => {
-      return this._store.authorizeProvider(providerName, signal);
-    });
+    return this.executeLogged("authorizeProvider", async () => this._store.authorizeProvider(providerName, signal));
   }
 
   public async reauthorize(namespace: string, key: string, signal?: AbortSignal): Promise<Result<void>> {
-    return this.executeLogged("reauthorize", async () => {
-      return this._store.reauthorize(namespace, key, signal);
-    });
+    return this.executeLogged("reauthorize", async () => this._store.reauthorize(namespace, key, signal));
   }
 
-  public async recover(
-    handle: ConfigurationRecoveryHandle,
-    signal?: AbortSignal
-  ): Promise<Result<ConfigurationRecoveryOutcome>> {
-    return this.executeLogged("recover", async () => {
-      return this._store.recover(handle, signal);
-    });
+  public async recover(handle: ConfigurationRecoveryHandle, signal?: AbortSignal): Promise<Result<ConfigurationRecoveryOutcome>> {
+    return this.executeLogged("recover", async () => this._store.recover(handle, signal));
   }
 
   private async executeLogged<T extends { readonly ok: boolean; readonly error?: unknown }>(
@@ -333,11 +271,7 @@ export class ConfigurationClient {
   }
 
   private safeLog(record: LogRecord): void {
-    try {
-      this._logger.log(record);
-    } catch {
-      // Sink failures must never change business results or throw
-    }
+    emitConfigurationLog(record);
   }
 }
 

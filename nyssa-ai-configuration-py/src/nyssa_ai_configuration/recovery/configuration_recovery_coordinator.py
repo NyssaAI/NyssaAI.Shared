@@ -3,7 +3,7 @@
 # `-- ConfigurationRecoveryCoordinator
 #     +-- attempt(result, state)
 #     +-- cleanup_steps(steps)
-#     +-- new(document_factory, get_vault, get_cipher, protector, logger)
+#     +-- new(document_factory, get_vault, get_cipher, protector)
 #     +-- outcome(state)
 #     +-- prepare_step(provider_name, action, namespace, key, value, source, is_json)
 #     +-- recover(handle)
@@ -23,7 +23,6 @@ from nyssa_ai_configuration.cloud_key_vaults.types import (
     ConfigurationPointer,
 )
 from nyssa_ai_configuration.encryption.configuration_cipher import ConfigurationCipher
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
 from nyssa_ai_configuration.recovery.configuration_recovery_handle import ConfigurationRecoveryHandle
 from nyssa_ai_configuration.recovery.configuration_recovery_token_protector import ConfigurationRecoveryTokenProtector
 from nyssa_ai_configuration.recovery.types import (
@@ -53,14 +52,12 @@ class ConfigurationRecoveryCoordinator:
         get_vault: Callable[[str], Result[CloudKeyVault]],
         get_cipher: Callable[[], Result[ConfigurationCipher]],
         protector: ConfigurationRecoveryTokenProtector | None = None,
-        logger: ConfigurationLogger | None = None,
     ) -> None:
-        """Initialize with document factory, vault lookup, cipher lookup, token protector, and logger."""
+        """Initialize with document factory, vault lookup, cipher lookup, and token protector."""
         self._documents = document_factory
         self._get_vault = get_vault
         self._get_cipher = get_cipher
         self._protector = protector
-        self._logger = logger
 
     def prepare_step(
         self, provider_name: str, action: CloudKeyVaultAction, namespace: str, key: str,

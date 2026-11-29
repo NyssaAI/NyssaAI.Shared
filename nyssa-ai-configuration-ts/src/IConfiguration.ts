@@ -8,6 +8,7 @@
 //     +-- getAs(namespace, key, signal)
 //     +-- getNamespace(namespace, signal)
 //     +-- list(namespace, signal)
+//     +-- listEntryMetadata(namespace, signal)
 //     +-- mergeSettings(namespace, value, signal)
 //     +-- move(namespace, key, destinationProvider, signal)
 //     +-- reauthorize(namespace, key, signal)
@@ -27,6 +28,7 @@ import type { ConfigurationRecoveryHandle } from "./recovery/ConfigurationRecove
 import type { ConfigurationRecoveryOutcome } from "./recovery/Types.js";
 import type { CaptureSecretOptions } from "./CaptureSecretOptions.js";
 import type { SecretReceipt } from "./SecretReceipt.js";
+import type { ConfigurationEntryMetadata } from "./values/ConfigurationEntryMetadata.js";
 
 /**
  * @deprecated Prefer `Configuration` (or narrower `ConfigurationReader`, `ConfigurationWriter`, `ConfigurationOAuthWriter`, `ConfigurationMaintainer`).
@@ -59,6 +61,7 @@ export interface IConfiguration {
   setNamespace<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>>;
   mergeSettings<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>>;
   list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>>;
+  listEntryMetadata(namespace: string, signal?: AbortSignal): Promise<Result<readonly ConfigurationEntryMetadata[]>>;
   remove(namespace: string, key: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>>;
   move(
     namespace: string,

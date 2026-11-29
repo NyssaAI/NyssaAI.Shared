@@ -1,7 +1,7 @@
 ---
 id: F-102
 phase: 1
-status: planned
+status: complete
 ---
 
 # F-102 Typed DTO Serialization & Namespace Replacement/Merge

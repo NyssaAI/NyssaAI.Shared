@@ -1,7 +1,7 @@
 # Responsibility: Provision application sections and manage encrypted root keyVaults in config-manifest.json under lock.
 # Public interface:
 # `-- ConfigurationManifestWriter
-#     +-- new(logger, clock)
+#     +-- new(clock)
 #     +-- provision_application(manifest_path, application_name, configuration_directory, lock_timeout_ms)
 #     +-- remove_vault(manifest_path, vault_name, lock_timeout_ms)
 #     `-- set_vault(manifest_path, vault, keyring, lock_timeout_ms, preserve_existing_secrets)
@@ -23,7 +23,7 @@ from nyssa_ai_configuration.keyring.keyring import (
     get_or_create_key,
     resolve_manifest_keyring,
 )
-from nyssa_ai_configuration.logging.configuration_logger import ConfigurationLogger
+from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
 from nyssa_ai_configuration.manifest.configuration_manifest_reader import ConfigurationManifestReader
 from nyssa_ai_configuration.manifest.types import (
     ApplicationManifestEntry,
@@ -43,11 +43,9 @@ class ConfigurationManifestWriter:
 
     def __init__(
         self,
-        logger: ConfigurationLogger | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Initialize writer with optional operational logger and monotonic clock."""
-        self._logger = logger
+        """Initialize writer with monotonic clock."""
         self._clock = clock
 
     def provision_application(
@@ -75,7 +73,7 @@ class ConfigurationManifestWriter:
         if not prep_res.ok:
             return prep_res
 
-        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, logger=self._logger, clock=self._clock)
+        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq
@@ -101,8 +99,7 @@ class ConfigurationManifestWriter:
                 return write_res
 
             elapsed_ms = (self._clock() - started) * 1000.0
-            if self._logger is not None:
-                self._logger.completed("manifest.provision", "success", elapsed_ms, "none", "filesystem", 1)
+            ConfigurationLog.completed("manifest.provision", "success", elapsed_ms, "none", "filesystem", 1)
 
             return ok(ApplicationManifestEntry(configuration_directory=resolved_config_dir, lock_timeout_ms=timeout_val))
         finally:
@@ -134,7 +131,7 @@ class ConfigurationManifestWriter:
         if not prep_res.ok:
             return prep_res
 
-        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, logger=self._logger, clock=self._clock)
+        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq
@@ -175,8 +172,7 @@ class ConfigurationManifestWriter:
                 return write_res
 
             elapsed_ms = (self._clock() - started) * 1000.0
-            if self._logger is not None:
-                self._logger.completed("manifest.set_vault", "success", elapsed_ms, entry.name, "filesystem", 1)
+            ConfigurationLog.completed("manifest.set_vault", "success", elapsed_ms, entry.name, "filesystem", 1)
             return ok(entry)
         finally:
             lock.release()
@@ -207,7 +203,7 @@ class ConfigurationManifestWriter:
         if not parent_safe.ok:
             return parent_safe
 
-        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, logger=self._logger, clock=self._clock)
+        lock = FileLock(resolved_manifest, timeout_ms=timeout_val, clock=self._clock)
         acq = lock.acquire()
         if not acq.ok:
             return acq
@@ -228,8 +224,7 @@ class ConfigurationManifestWriter:
                 return write_res
 
             elapsed_ms = (self._clock() - started) * 1000.0
-            if self._logger is not None:
-                self._logger.completed("manifest.remove_vault", "success", elapsed_ms, v_name, "filesystem", 1)
+            ConfigurationLog.completed("manifest.remove_vault", "success", elapsed_ms, v_name, "filesystem", 1)
             return ok(True)
         finally:
             lock.release()

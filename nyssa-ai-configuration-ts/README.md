@@ -123,7 +123,8 @@ if (moveRes.ok) {
 | `keyVault` | `undefined` | Optional programmatic vault configuration (layered with `keyVaults` and root `keyVaults` in `config-manifest.json` by `name`). |
 | `keyVaults` | `undefined` | Optional additional programmatic vault configurations (`readonly VaultOptions[]`), layered by `name` with root `keyVaults` in `config-manifest.json`. |
 | `vaultFactories` | `[]` | Registered `IVaultProviderFactory` implementations matched by `keyVault.kind`. |
-| `logger` | `NullConfigurationLogger` | Optional structured operational logger (`IConfigurationLogger`). |
+
+Configuration operations emit through the process-wide `@nyssa-ai/logging` logger. Configure it once with `configureNyssaLogging` from `@nyssa-ai/logging`; `ConfigurationClient.initialize` has no logger injection option.
 
 ## Subpath Imports
 
