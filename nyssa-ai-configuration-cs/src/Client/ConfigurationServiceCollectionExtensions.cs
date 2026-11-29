@@ -92,8 +92,12 @@ public static class ConfigurationServiceCollectionExtensions
             // 1. The manifest section and root keyVaults: layered over what the developer said in
             //    code. An absent section is provisioned while preserving root keyVaults.
             var section = ConfigurationManifestReader.ReadApplication(manifestPath, applicationName);
-            if (section.IsFailure && section.Errors[0].Category == ErrorCategory.NotFound)
+            if (options.Bootstrap.AutoProvisionApplication
+                && section.IsFailure
+                && section.Errors[0].Category == ErrorCategory.NotFound)
+            {
                 section = ProvisionSection(manifestPath, applicationName, options.ConfigDirectory, options.Bootstrap.LockTimeout, logger);
+            }
 
             if (section.IsFailure)
                 throw Failed(section.Errors);

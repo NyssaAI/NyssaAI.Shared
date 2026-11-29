@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization.Metadata;
+using NyssaAI.Configuration.Contracts;
 
 namespace NyssaAI.Configuration;
 
@@ -14,6 +15,13 @@ public interface IConfigurationReader
 
     /// <summary>Lists the keys in one namespace in ordinal order.</summary>
     ValueTask<IReadOnlyList<string>> ListAsync(
+        string @namespace,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lists entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values.
+    /// </summary>
+    ValueTask<IReadOnlyList<ConfigurationEntryMetadata>> ListEntryMetadataAsync(
         string @namespace,
         CancellationToken cancellationToken = default);
 

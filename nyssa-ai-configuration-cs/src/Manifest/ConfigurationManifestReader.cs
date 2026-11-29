@@ -158,7 +158,7 @@ internal static class ConfigurationManifestReader
     public static string ResolveDirectory(string manifestPath, string configurationDirectory) =>
         Path.GetFullPath(Path.IsPathRooted(configurationDirectory)
             ? configurationDirectory
-            : Path.Combine(Path.GetDirectoryName(manifestPath)!, configurationDirectory));
+            : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(manifestPath))!, configurationDirectory));
 
     private static bool HasAnySecrets(ConfigurationManifest manifest)
     {

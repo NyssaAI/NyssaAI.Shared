@@ -78,6 +78,13 @@ internal interface IConfigurationValues
     /// <param name="cancellationToken">Token used to cancel the enumeration.</param>
     ValueTask<Result<IReadOnlyList<string>>> ListAsync(string @namespace, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Lists entry keys and non-sensitive provider metadata held in one namespace, in ordinal order, without resolving or decrypting values.
+    /// </summary>
+    /// <param name="namespace">The namespace to enumerate.</param>
+    /// <param name="cancellationToken">Token used to cancel the enumeration.</param>
+    ValueTask<Result<IReadOnlyList<ConfigurationEntryMetadata>>> ListEntryMetadataAsync(string @namespace, CancellationToken cancellationToken = default);
+
     /// <summary>Reads one entry, or assembles the namespace when key is null, using reflection-based JSON.</summary>
     [RequiresUnreferencedCode("TValue is caller-supplied; Native AOT callers use the JsonTypeInfo overload.")]
     [RequiresDynamicCode("TValue is caller-supplied; Native AOT callers use the JsonTypeInfo overload.")]

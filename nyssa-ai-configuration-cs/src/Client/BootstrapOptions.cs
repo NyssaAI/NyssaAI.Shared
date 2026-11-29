@@ -54,6 +54,13 @@ public sealed class BootstrapOptions
     /// </summary>
     public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Gets or sets whether resolving <see cref="IConfiguration"/> provisions a missing application
+    /// section in the manifest automatically. Defaults to <c>true</c>; administrative callers set
+    /// this to <c>false</c> to fail with not-found instead of creating missing application sections.
+    /// </summary>
+    public bool AutoProvisionApplication { get; set; } = true;
+
     /// <summary>Gets or sets the primary key vault this application reads sealed values through, or null when it uses none.</summary>
     public VaultOptions? KeyVault { get; set; }
 

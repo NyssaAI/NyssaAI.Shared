@@ -57,6 +57,14 @@ internal sealed class ConfigurationClient : IConfiguration, IConfigurationExtens
         return UnwrapAsync(_entries.ListAsync(@namespace, cancellationToken), cancellationToken);
     }
 
+    public ValueTask<IReadOnlyList<ConfigurationEntryMetadata>> ListEntryMetadataAsync(
+        string @namespace,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return UnwrapAsync(_entries.ListEntryMetadataAsync(@namespace, cancellationToken), cancellationToken);
+    }
+
     /// <inheritdoc/>
     [RequiresUnreferencedCode("TValue is caller-supplied; Native AOT callers use the JsonTypeInfo overload.")]
     [RequiresDynamicCode("TValue is caller-supplied; Native AOT callers use the JsonTypeInfo overload.")]

@@ -301,4 +301,30 @@ internal sealed class ConfigurationEntryHandler
             : Result<IReadOnlyList<string>>.Success(
                 [.. entries.Value.Keys.OrderBy(name => name, StringComparer.Ordinal)]);
     }
+
+    public async ValueTask<Result<IReadOnlyList<ConfigurationEntryMetadata>>> ListEntryMetadataAsync(
+        string @namespace,
+        CancellationToken cancellationToken)
+    {
+        var document = _documents.Create(@namespace);
+        if (document.IsFailure)
+            return Result<IReadOnlyList<ConfigurationEntryMetadata>>.Failure(document.Errors);
+
+        var entries = await document.Value.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (entries.IsFailure)
+            return Result<IReadOnlyList<ConfigurationEntryMetadata>>.Failure(entries.Errors);
+
+        var list = entries.Value
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new ConfigurationEntryMetadata
+            {
+                Key = kv.Key,
+                Provider = kv.Value.IsLiteral ? "plaintext" : kv.Value.Provider,
+                IsSecret = kv.Value.Encrypted || !kv.Value.IsLiteral,
+                ReauthRequired = kv.Value.ReauthRequired,
+            })
+            .ToList();
+
+        return Result<IReadOnlyList<ConfigurationEntryMetadata>>.Success(list);
+    }
 }
