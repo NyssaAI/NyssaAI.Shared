@@ -51,7 +51,7 @@ import { AdaptiveSecretInputProvider } from "./secretInput/AdaptiveSecretInputPr
  * OAuth 2.0 PKCE credentials, and cross-process namespace documents.
  */
 export class ConfigurationClient {
-  private static readonly CLIENT_VERSION = "0.10.0";
+  private static readonly CLIENT_VERSION = "0.10.1";
 
   public readonly applicationName: string;
   public readonly configurationDirectory: string;
