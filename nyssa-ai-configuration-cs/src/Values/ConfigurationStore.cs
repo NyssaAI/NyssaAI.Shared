@@ -151,6 +151,12 @@ internal sealed class ConfigurationStore : IConfigurationValues
     public ValueTask<Result<IReadOnlyList<string>>> ListAsync(string @namespace, CancellationToken cancellationToken = default) =>
         _entryHandler.ListAsync(@namespace, cancellationToken);
 
+    /// <inheritdoc/>
+    public ValueTask<Result<IReadOnlyList<ConfigurationEntryMetadata>>> ListEntryMetadataAsync(
+        string @namespace,
+        CancellationToken cancellationToken = default) =>
+        _entryHandler.ListEntryMetadataAsync(@namespace, cancellationToken);
+
     /// <summary>
     /// Reads one value and deserializes it from JSON into <typeparamref name="TValue"/> through
     /// the reflection-based serializer. Callers publishing with Native AOT use

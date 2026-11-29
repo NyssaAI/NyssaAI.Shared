@@ -98,6 +98,41 @@ public sealed class ConfigurationClientTests
         Assert.False(File.Exists(Path.Combine(directory.Path, "mail.json")));
     }
 
+    [Fact]
+    public async Task ListEntryMetadataAsync_ReturnsMetadataInOrdinalOrderWithoutReadingProviderValues()
+    {
+        using var directory = new TemporaryDirectory();
+        var provider = new FailingProvider();
+        using var client = CreateClient(directory, provider);
+        var ct = TestContext.Current.CancellationToken;
+
+        await client.SetAsync("mail", "host", "smtp.example.test", cancellationToken: ct);
+        await client.SetAsync("mail", "apiKey", "secret-val", provider.Name, ct);
+        provider.Failure = Error.FromMessages("Should not read", "provider read must not be called", ErrorCategory.Unexpected);
+
+        var metadata = await client.ListEntryMetadataAsync("mail", ct);
+
+        Assert.Equal(2, metadata.Count);
+        Assert.Equal("apiKey", metadata[0].Key);
+        Assert.Equal(provider.Name, metadata[0].Provider);
+        Assert.True(metadata[0].IsSecret);
+        Assert.False(metadata[0].ReauthRequired);
+        Assert.Equal("host", metadata[1].Key);
+        Assert.Equal("plaintext", metadata[1].Provider);
+        Assert.False(metadata[1].IsSecret);
+    }
+
+    [Fact]
+    public async Task ListEntryMetadataAsync_WhenNamespaceAbsent_ReturnsEmptyList()
+    {
+        using var directory = new TemporaryDirectory();
+        using var client = new ConfigurationClient(new ConfigurationStore(new ConfigurationDocumentFactoryLocalFile(directory.Path)));
+
+        var metadata = await client.ListEntryMetadataAsync("missing", TestContext.Current.CancellationToken);
+
+        Assert.Empty(metadata);
+    }
+
     private static ConfigurationClient CreateClient(TemporaryDirectory directory, IConfigurationProvider provider) =>
         new(ConfigurationStore.Create(new ConfigurationDocumentFactoryLocalFile(directory.Path), [provider]).ThrowIfError());
 
