@@ -32,4 +32,7 @@ public interface IConfigurationMaintainer
     ValueTask<ConfigurationRecoveryOutcome> RecoverAsync(
         ConfigurationRecoveryHandle handle,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Evicts all cached cloud vault secrets held by this configuration instance.</summary>
+    void ClearCache();
 }

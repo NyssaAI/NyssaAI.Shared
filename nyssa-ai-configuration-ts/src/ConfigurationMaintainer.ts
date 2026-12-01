@@ -1,6 +1,7 @@
-// Responsibility: Public maintenance contract for migrating configuration providers and recovering interrupted writes.
+// Responsibility: Public maintenance contract for migrating configuration providers, recovering interrupted writes, and evicting cached secrets.
 // Public interface:
 // `-- ConfigurationMaintainer
+//     +-- clearCache()
 //     +-- move(namespace, key, destinationProvider, signal)
 //     `-- recover(handle, signal)
 
@@ -11,7 +12,8 @@ import type { ConfigurationRecoveryHandle } from "./recovery/ConfigurationRecove
 import type { ConfigurationRecoveryOutcome } from "./recovery/Types.js";
 
 /**
- * ConfigurationMaintainer migrates configuration keys across providers and recovers interrupted multi-step writes.
+ * ConfigurationMaintainer migrates configuration keys across providers, recovers interrupted multi-step writes,
+ * and evicts cached cloud vault secrets.
  */
 export interface ConfigurationMaintainer {
   /**
@@ -31,4 +33,9 @@ export interface ConfigurationMaintainer {
     handle: ConfigurationRecoveryHandle,
     signal?: AbortSignal
   ): Promise<Result<ConfigurationRecoveryOutcome>>;
+
+  /**
+   * Evicts all cached cloud vault secrets held by this configuration instance.
+   */
+  clearCache(): void;
 }

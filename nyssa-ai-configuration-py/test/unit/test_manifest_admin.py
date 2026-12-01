@@ -22,10 +22,12 @@ from nyssa_ai_configuration import (
     ConfigurationManifestReader,
     ConfigurationManifestWriter,
     ConfigurationPointer,
+    ConfigurationRemoval,
     KeyringInMemory,
     ManifestNamespaceInfo,
     ProtectedFileSystem,
     VaultOptions,
+    VaultSecretMetadata,
 )
 from nyssa_ai_result import Result, fail, ok
 
@@ -55,6 +57,17 @@ class _StubVault:
 
     def remove(self, pointer: ConfigurationPointer) -> Result[bool]:
         return ok(False)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        return ok([])
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        del secret_id, new_key
+        return ok(None)
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        del secret_id
+        return ok(ConfigurationRemoval(remote_value_remains=False))
 
 
 class _StubVaultFactory:

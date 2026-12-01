@@ -238,4 +238,129 @@ describe("VaultProviderBitwarden & VaultProviderCaching Unit Tests", () => {
     const brokenRead = await broken.getSecret("payments/apiKey");
     expect(brokenRead.ok && brokenRead.value).toBe("resilient");
   });
+
+  it("vaultProviderBitwarden_listSecrets_sortsByKeyOrdinalAndOmitsSecretValues", async () => {
+    const unorderedJson = JSON.stringify([
+      { id: "id-2", key: "z/key", value: "secret-z", projectId: "proj-override" },
+      { id: "id-1", slug: "a.key", value: "secret-a" },
+      { id: "", key: "ignored-blank-id", value: "secret-x" }
+    ]);
+    const provider = new VaultProviderBitwarden(createOptions(), undefined, async () => ok(unorderedJson));
+
+    const res = await provider.listSecrets();
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value).toEqual([
+      { id: "id-1", key: "a.key", projectId: "proj-123" },
+      { id: "id-2", key: "z/key", projectId: "proj-override" }
+    ]);
+    expect(JSON.stringify(res.value)).not.toContain("secret-z");
+    expect(JSON.stringify(res.value)).not.toContain("secret-a");
+  });
+
+  it("vaultProviderBitwarden_renameSecret_invokesEditWithTrimmedArgsAndValidatesInputs", async () => {
+    const calls: Array<{ args: readonly string[]; env: Readonly<Record<string, string>> }> = [];
+    const provider = new VaultProviderBitwarden(createOptions(), undefined, async (_bin, args, env) => {
+      calls.push({ args, env });
+      return ok("");
+    });
+
+    for (const [id, key] of [
+      ["", "new/key"],
+      ["   ", "new/key"],
+      ["uuid\n1", "new/key"],
+      ["uuid-1", ""],
+      ["uuid-1", "   "],
+      ["uuid-1", "new\tkey"]
+    ] as const) {
+      const bad = await provider.renameSecret(id, key);
+      expect(bad.ok).toBe(false);
+      if (!bad.ok) expect(bad.category).toBe("Validation");
+    }
+    expect(calls).toHaveLength(0);
+
+    const renamed = await provider.renameSecret("  uuid-100  ", "  app/newKey  ");
+    expect(renamed.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(["secret", "edit", "--key", "app/newKey", "--output", "none", "uuid-100"]);
+    expect(calls[0]?.env[VaultProviderBitwarden.ACCESS_TOKEN_ENV]).toBe("machine-token-abc");
+  });
+
+  it("vaultProviderBitwarden_deleteSecretById_invokesDeleteWithTrimmedIdAndValidatesInput", async () => {
+    const calls: Array<readonly string[]> = [];
+    const provider = new VaultProviderBitwarden(createOptions(), undefined, async (_bin, args) => {
+      calls.push(args);
+      return ok("");
+    });
+
+    for (const badId of ["", "   ", "uuid\r1"]) {
+      const bad = await provider.deleteSecretById(badId);
+      expect(bad.ok).toBe(false);
+      if (!bad.ok) expect(bad.category).toBe("Validation");
+    }
+    expect(calls).toHaveLength(0);
+
+    const deleted = await provider.deleteSecretById("  uuid-200  ");
+    expect(deleted.ok).toBe(true);
+    if (deleted.ok) {
+      expect(deleted.value).toEqual({ remoteValueRemains: false });
+    }
+    expect(calls).toEqual([["secret", "delete", "uuid-200"]]);
+  });
+
+  it("vaultProviderCaching_renameSecretAndDeleteSecretById_clearsCacheOnlyOnSuccess", async () => {
+    let listCalls = 0;
+    let failMutation = true;
+    const inner = new VaultProviderBitwarden(createOptions(), undefined, async (_bin, args) => {
+      if (args[1] === "list") {
+        listCalls++;
+        return ok(JSON.stringify([{ id: "uuid-100", key: "db/password", value: `secret-v${listCalls}` }]));
+      }
+      if (failMutation) return fail("transient failure", "Unavailable");
+      return ok("");
+    });
+    const caching = new VaultProviderCaching(inner, 60, new SecretCacheInMemory());
+
+    const r1 = await caching.getSecret("db/password");
+    expect(r1.ok && r1.value).toBe("secret-v1");
+    expect(listCalls).toBe(1);
+
+    // Failed rename preserves cache
+    expect((await caching.renameSecret("uuid-100", "db/renamed")).ok).toBe(false);
+    expect((await caching.getSecret("db/password")).value).toBe("secret-v1");
+    expect(listCalls).toBe(1);
+
+    // Successful rename clears cache
+    failMutation = false;
+    expect((await caching.renameSecret("uuid-100", "db/renamed")).ok).toBe(true);
+    expect((await caching.getSecret("db/password")).value).toBe("secret-v2");
+    expect(listCalls).toBe(2);
+
+    // Failed delete-by-id preserves cache
+    failMutation = true;
+    expect((await caching.deleteSecretById("uuid-100")).ok).toBe(false);
+    expect((await caching.getSecret("db/password")).value).toBe("secret-v2");
+    expect(listCalls).toBe(2);
+
+    // Successful delete-by-id clears cache
+    failMutation = false;
+    const delRes = await caching.deleteSecretById("uuid-100");
+    expect(delRes.ok).toBe(true);
+    if (delRes.ok) expect(delRes.value).toEqual({ remoteValueRemains: false });
+    expect((await caching.getSecret("db/password")).value).toBe("secret-v3");
+    expect(listCalls).toBe(3);
+
+    // Unsupported inner provider returns Validation failure
+    const unsupportedInner: IVaultProvider = {
+      name: "legacy",
+      async getSecret() { return fail("none", "NotFound"); },
+      async setSecret() { return ok(undefined); },
+      async deleteSecret() { return ok({ deleted: false, retained: false }); }
+    };
+    const unsupportedCaching = new VaultProviderCaching(unsupportedInner, 60);
+    const rFail = await unsupportedCaching.renameSecret("id-1", "k");
+    const dFail = await unsupportedCaching.deleteSecretById("id-1");
+    expect(!rFail.ok && rFail.category).toBe("Validation");
+    expect(!dFail.ok && dFail.category).toBe("Validation");
+  });
 });

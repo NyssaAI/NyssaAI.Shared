@@ -1,10 +1,11 @@
-// Responsibility: Primary entrypoint orchestrating manifest resolution, keyring custody, vault factories, and configuration store operations.
+// Responsibility: Primary entrypoint orchestrating manifest resolution, keyring custody, vault factories, cache eviction, and configuration store operations.
 // Public interface:
 // `-- ConfigurationClient
 //     +-- applicationName
 //     +-- authorize(namespace, key, options, signal)
 //     +-- authorizeProvider(providerName, signal)
 //     +-- captureSecret(namespace, key, options, signal)
+//     +-- clearCache()
 //     +-- configurationDirectory
 //     +-- get(namespace, key, signal)
 //     +-- getAs(namespace, key, signal)
@@ -28,11 +29,9 @@ import { ConfigurationAttempt } from "./values/ConfigurationAttempt.js";
 import { ConfigurationBootstrap } from "./ConfigurationBootstrap.js";
 import type { ConfigurationStore } from "./values/ConfigurationStore.js";
 import type { Configuration } from "./Configuration.js";
-import type { ConfigurationReader } from "./ConfigurationReader.js";
-import type { ConfigurationWriter } from "./ConfigurationWriter.js";
-import type { ConfigurationOAuthWriter } from "./ConfigurationOAuthWriter.js";
 import type { ConfigurationMaintainer } from "./ConfigurationMaintainer.js";
 import type { IConfiguration } from "./IConfiguration.js";
+import type { IConfigurationMaintainer } from "./IConfigurationMaintainer.js";
 import type { SetOptions } from "./SetOptions.js";
 import type { ConfigurationOptions } from "./ConfigurationOptions.js";
 import type { ConfigurationRemoval } from "./values/ConfigurationRemoval.js";
@@ -43,15 +42,17 @@ import type { ConfigurationRecoveryHandle } from "./recovery/ConfigurationRecove
 import type { ConfigurationRecoveryOutcome } from "./recovery/Types.js";
 import type { LogRecord } from "./logging/LogRecord.js";
 import { emitConfigurationLog } from "./logging/emitConfigurationLog.js";
-import type { CaptureSecretOptions } from "./CaptureSecretOptions.js"; import type { SecretReceipt } from "./SecretReceipt.js"; import type { SecretPromptRequest } from "./secretInput/SecretPromptRequest.js";
+import type { CaptureSecretOptions } from "./CaptureSecretOptions.js";
+import type { SecretReceipt } from "./SecretReceipt.js";
+import type { SecretPromptRequest } from "./secretInput/SecretPromptRequest.js";
 import { AdaptiveSecretInputProvider } from "./secretInput/AdaptiveSecretInputProvider.js";
 
 /**
  * ConfigurationClient orchestrates manifest resolution, master key custody, external vaults,
- * OAuth 2.0 PKCE credentials, and cross-process namespace documents.
+ * OAuth 2.0 PKCE credentials, secret cache eviction, and cross-process namespace documents.
  */
 export class ConfigurationClient {
-  private static readonly CLIENT_VERSION = "0.10.1";
+  private static readonly CLIENT_VERSION = "0.11.0";
 
   public readonly applicationName: string;
   public readonly configurationDirectory: string;
@@ -67,9 +68,7 @@ export class ConfigurationClient {
     this._store = store;
   }
 
-  /**
-   * Initializes a ConfigurationClient according to the supplied or default options.
-   */
+  /** Initializes a ConfigurationClient according to the supplied or default options. */
   public static async initialize(options?: ConfigurationOptions): Promise<Result<ConfigurationClient>> {
     const bootRes = await ConfigurationBootstrap.createStore(options);
     if (!bootRes.ok) {
@@ -80,11 +79,25 @@ export class ConfigurationClient {
     return ok(new ConfigurationClient(applicationName, configurationDirectory, store));
   }
 
-  /**
-   * Registers an optional write interceptor for simulating disk write failures in tests.
-   */
+  /** Registers an optional write interceptor for simulating disk write failures in tests. */
   public setDocumentWriteInterceptor(interceptor?: (namespace: string) => Result<void>): void {
     this._store.setDocumentWriteInterceptor(interceptor);
+  }
+
+  /** Evicts all cached cloud vault secrets held by this client instance. */
+  public clearCache(): void {
+    const start = performance.now();
+    this._store.clearCache();
+    this.safeLog({
+      timestamp: new Date().toISOString(),
+      level: "info",
+      event: "configuration.clearCache.completed",
+      service: this.applicationName,
+      version: ConfigurationClient.CLIENT_VERSION,
+      operation: "clearCache",
+      correlationId: crypto.randomUUID(),
+      durationMs: Math.round(performance.now() - start)
+    });
   }
 
   public async captureSecret(
@@ -107,7 +120,15 @@ export class ConfigurationClient {
       }
       const preferred = opts.forcedProvider ?? opts.preferredProvider ?? opts.targetProvider;
       const defaultProvider = preferred && available.includes(preferred) ? preferred : available.includes("aesLocal") ? "aesLocal" : available[0] ?? "aesLocal";
-      const promptRequest: SecretPromptRequest = { namespace, key, promptMessage: opts.promptMessage ?? `Enter secret for '${namespace}/${key}'`, availableProviders: available, defaultProvider, confirm: opts.confirm ?? true, timeoutMs: opts.timeoutMs };
+      const promptRequest: SecretPromptRequest = {
+        namespace,
+        key,
+        promptMessage: opts.promptMessage ?? `Enter secret for '${namespace}/${key}'`,
+        availableProviders: available,
+        defaultProvider,
+        confirm: opts.confirm ?? true,
+        timeoutMs: opts.timeoutMs
+      };
       const provider = opts.inputProvider ?? new AdaptiveSecretInputProvider(opts.mode);
       const captureRes = await provider.captureSecret(promptRequest, signal);
       if (!captureRes.ok) return captureRes;
@@ -115,28 +136,17 @@ export class ConfigurationClient {
       const captured = captureRes.value;
       try {
         const targetProvider = captured.selectedProvider;
-        const secretValue = captured.secret;
-
         const setRes = await this._store.set(
           namespace,
           key,
-          secretValue,
+          captured.secret,
           targetProvider === "aesLocal",
           targetProvider,
           signal
         );
+        if (!setRes.ok) return setRes;
 
-        if (!setRes.ok) {
-          return setRes;
-        }
-
-        const receipt: SecretReceipt = {
-          namespace,
-          key,
-          provider: targetProvider,
-          storedAtUtc: new Date()
-        };
-
+        const receipt: SecretReceipt = { namespace, key, provider: targetProvider, storedAtUtc: new Date() };
         return ok(receipt);
       } finally {
         captured.dispose();
@@ -147,22 +157,15 @@ export class ConfigurationClient {
   public async get(namespace: string, key: string, signal?: AbortSignal): Promise<Result<string>> {
     return this.executeLogged("get", async () => {
       const res = await this._store.get(namespace, key, signal);
-      if (!res.ok) {
-        return res;
-      }
-      if (typeof res.value !== "string") {
-        return ok(JSON.stringify(res.value));
-      }
-      return ok(res.value);
+      if (!res.ok) return res;
+      return ok(typeof res.value !== "string" ? JSON.stringify(res.value) : res.value);
     });
   }
 
   public async getAs<T>(namespace: string, key: string, signal?: AbortSignal): Promise<Result<T>> {
     return this.executeLogged("getAs", async () => {
       const res = await this._store.get(namespace, key, signal);
-      if (!res.ok) {
-        return res;
-      }
+      if (!res.ok) return res;
       if (res.value === null) {
         return fail(`The configuration value at '${namespace}/${key}' deserialized to null.`, "Validation");
       }
@@ -171,9 +174,7 @@ export class ConfigurationClient {
   }
 
   public async getNamespace<T>(namespace: string, signal?: AbortSignal): Promise<Result<T>> {
-    return this.executeLogged("getNamespace", async () => {
-      return this._store.getNamespace<T>(namespace, signal);
-    });
+    return this.executeLogged("getNamespace", async () => this._store.getNamespace<T>(namespace, signal));
   }
 
   public async set(namespace: string, key: string, value: string, options?: SetOptions, signal?: AbortSignal): Promise<Result<void>> {
@@ -234,7 +235,6 @@ export class ConfigurationClient {
     try {
       const result = await action();
       const durationMs = Math.round(performance.now() - start);
-
       const level: LogRecord["level"] = result.ok ? "info" : "warn";
       const errStr = typeof result.error === "string" ? result.error : String(result.error ?? "");
       this.safeLog({
@@ -248,12 +248,10 @@ export class ConfigurationClient {
         durationMs,
         ...(result.ok ? {} : { error: errStr })
       });
-
       return result;
     } catch (err) {
       const durationMs = Math.round(performance.now() - start);
       const message = err instanceof Error ? err.message : String(err);
-
       this.safeLog({
         timestamp: new Date().toISOString(),
         level: "error",
@@ -265,7 +263,6 @@ export class ConfigurationClient {
         durationMs,
         error: message
       });
-
       throw err;
     }
   }
@@ -277,5 +274,9 @@ export class ConfigurationClient {
 
 const _typeCheck: Configuration = null as unknown as ConfigurationClient;
 const _typeCheckLegacy: IConfiguration = _typeCheck;
+const _typeCheckMaintainer: ConfigurationMaintainer = _typeCheck;
+const _typeCheckLegacyMaintainer: IConfigurationMaintainer = _typeCheck;
 void _typeCheck;
 void _typeCheckLegacy;
+void _typeCheckMaintainer;
+void _typeCheckLegacyMaintainer;

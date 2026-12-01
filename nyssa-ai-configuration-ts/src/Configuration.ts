@@ -1,9 +1,10 @@
-// Responsibility: Public contract for reading, writing, listing, migrating, authorizing, and recovering configuration values.
+// Responsibility: Public contract for reading, writing, listing, migrating, authorizing, recovering, and evicting configuration values.
 // Public interface:
 // `-- Configuration
 //     +-- authorize(namespace, key, options, signal)
 //     +-- authorizeProvider(providerName, signal)
 //     +-- captureSecret(namespace, key, options, signal)
+//     +-- clearCache()
 //     +-- get(namespace, key, signal)
 //     +-- getAs(namespace, key, signal)
 //     +-- getNamespace(namespace, signal)
@@ -34,9 +35,7 @@ import type { ConfigurationEntryMetadata } from "./values/ConfigurationEntryMeta
  * Configuration provides application code with access to persistent settings, secrets, OAuth credentials, and recovery.
  */
 export interface Configuration {
-  /**
-   * Reads a string or primitive configuration value.
-   */
+  /** Captures a secret out-of-band without passing cleartext through caller variables. */
   captureSecret(
     namespace: string,
     key: string,
@@ -44,21 +43,16 @@ export interface Configuration {
     signal?: AbortSignal
   ): Promise<Result<SecretReceipt>>;
 
+  /** Reads a string or primitive configuration value. */
   get(namespace: string, key: string, signal?: AbortSignal): Promise<Result<string>>;
 
-  /**
-   * Reads a typed object or primitive configuration value under a single key.
-   */
+  /** Reads a typed object or primitive configuration value under a single key. */
   getAs<T>(namespace: string, key: string, signal?: AbortSignal): Promise<Result<T>>;
 
-  /**
-   * Reads and assembles all keys in a namespace into a single typed object.
-   */
+  /** Reads and assembles all keys in a namespace into a single typed object. */
   getNamespace<T>(namespace: string, signal?: AbortSignal): Promise<Result<T>>;
 
-  /**
-   * Saves a string configuration value.
-   */
+  /** Saves a string configuration value. */
   set(
     namespace: string,
     key: string,
@@ -67,9 +61,7 @@ export interface Configuration {
     signal?: AbortSignal
   ): Promise<Result<void>>;
 
-  /**
-   * Saves a typed object or primitive configuration value under a single key.
-   */
+  /** Saves a typed object or primitive configuration value under a single key. */
   setAs<T>(
     namespace: string,
     key: string,
@@ -78,37 +70,25 @@ export interface Configuration {
     signal?: AbortSignal
   ): Promise<Result<void>>;
 
-  /**
-   * Replaces a namespace with the top-level properties of a typed object (preserving existing providers on surviving keys).
-   */
+  /** Replaces a namespace with the top-level properties of a typed object (preserving existing providers on surviving keys). */
   setNamespace<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>>;
 
-  /**
-   * Merges the top-level properties of a typed object into an existing namespace without removing omitted keys.
-   */
+  /** Merges the top-level properties of a typed object into an existing namespace without removing omitted keys. */
   mergeSettings<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>>;
 
-  /**
-   * Lists all keys in a namespace in strict ordinal code-unit order without decrypting values.
-   */
+  /** Lists all keys in a namespace in strict ordinal code-unit order without decrypting values. */
   list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>>;
 
-  /**
-   * Lists entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values.
-   */
+  /** Lists entry keys and non-sensitive provider metadata in ordinal order without resolving or decrypting values. */
   listEntryMetadata(
     namespace: string,
     signal?: AbortSignal
   ): Promise<Result<readonly ConfigurationEntryMetadata[]>>;
 
-  /**
-   * Removes a configuration key from a namespace and its backing provider.
-   */
+  /** Removes a configuration key from a namespace and its backing provider. */
   remove(namespace: string, key: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>>;
 
-  /**
-   * Migrates an existing configuration key to a new provider, writing to the destination first and withdrawing the source copy.
-   */
+  /** Migrates an existing configuration key to a new provider, writing to the destination first and withdrawing the source copy. */
   move(
     namespace: string,
     key: string,
@@ -116,9 +96,7 @@ export interface Configuration {
     signal?: AbortSignal
   ): Promise<ConfigurationAttempt<ConfigurationMove>>;
 
-  /**
-   * Acquires and stores an OAuth 2.0 Authorization Code + PKCE grant under the specified namespace and key.
-   */
+  /** Acquires and stores an OAuth 2.0 Authorization Code + PKCE grant under the specified namespace and key. */
   authorize(
     namespace: string,
     key: string,
@@ -126,21 +104,18 @@ export interface Configuration {
     signal?: AbortSignal
   ): Promise<Result<void>>;
 
-  /**
-   * Acquires and stores an OAuth 2.0 Authorization Code + PKCE grant for a configured cloud key vault provider.
-   */
+  /** Acquires and stores an OAuth 2.0 Authorization Code + PKCE grant for a configured cloud key vault provider. */
   authorizeProvider(providerName: string, signal?: AbortSignal): Promise<Result<void>>;
 
-  /**
-   * Re-runs interactive OAuth 2.0 PKCE sign-in using endpoint metadata already stored at (namespace, key).
-   */
+  /** Re-runs interactive OAuth 2.0 PKCE sign-in using endpoint metadata already stored at (namespace, key). */
   reauthorize(namespace: string, key: string, signal?: AbortSignal): Promise<Result<void>>;
 
-  /**
-   * Replays an interrupted multi-step write using its portable recovery handle.
-   */
+  /** Replays an interrupted multi-step write using its portable recovery handle. */
   recover(
     handle: ConfigurationRecoveryHandle,
     signal?: AbortSignal
   ): Promise<Result<ConfigurationRecoveryOutcome>>;
+
+  /** Evicts all cached cloud vault secrets held by this configuration instance. */
+  clearCache(): void;
 }

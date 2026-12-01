@@ -60,6 +60,13 @@ internal sealed class ConfigurationProviderRegistry
 
     public bool HasCredential(string provider) => _credentials.ContainsKey(provider);
 
+    /// <summary>Evicts cached remote secrets across all registered providers.</summary>
+    public void ClearCaches()
+    {
+        foreach (var provider in _providers.Values)
+            provider.ClearCache();
+    }
+
     /// <summary>Returns the names of all registered providers eligible for storing secrets (excludes "oauth").</summary>
     public IReadOnlyList<string> GetAvailableSecretProviders()
     {

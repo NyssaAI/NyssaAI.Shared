@@ -1,13 +1,15 @@
 using System.Globalization;
+using NyssaAI.Configuration.FileSecurity;
 using NyssaAI.Configuration.Manifest;
 using NyssaAI.Results;
 
 namespace NyssaAI.Configuration.Client;
 
 /// <summary>
-/// Administrative operations for reading configuration manifest metadata and managing registered shared namespaces.
+/// Administrative operations for reading configuration manifest metadata, checking manifest health,
+/// scanning external vault metadata, and managing application sections and shared namespaces.
 /// </summary>
-public static class ConfigurationManifestAdmin
+public static partial class ConfigurationManifestAdmin
 {
     /// <summary>
     /// Reads manifest metadata (applications, root key vaults, and shared namespace mappings)
@@ -111,134 +113,97 @@ public static class ConfigurationManifestAdmin
     }
 
     /// <summary>
-    /// Registers or updates a shared namespace file path in the manifest's root <c>namespaceRegistry</c>.
-    /// </summary>
-    /// <param name="manifestPath">The configuration manifest path; created when absent.</param>
-    /// <param name="namespace">The shared namespace identifier.</param>
-    /// <param name="filePath">The namespace file path, absolute or relative to the manifest directory.</param>
-    /// <param name="lockTimeout">Optional bounded wait for the manifest lock; defaults to 10 seconds.</param>
-    public static Result RegisterSharedNamespace(
-        string manifestPath,
-        string @namespace,
-        string filePath,
-        TimeSpan? lockTimeout = null)
-    {
-        if (string.IsNullOrWhiteSpace(manifestPath))
-            return Result.Failure(ManifestPathBlank);
-
-        if (!ManifestNamespaceRegistry.IsValidNamespaceName(@namespace))
-        {
-            return Result.Failure(Error.FromMessages(
-                $"Invalid shared namespace name '{@namespace}'.",
-                $"manifest: '{@namespace}' is not a valid namespace identifier",
-                ErrorCategory.Validation));
-        }
-
-        if (string.IsNullOrWhiteSpace(filePath) || filePath.Any(char.IsControl))
-        {
-            return Result.Failure(Error.FromMessages(
-                "Shared namespace file path must be non-blank.",
-                "manifest: shared namespace file path was blank or contained control characters",
-                ErrorCategory.Validation));
-        }
-
-        var fullPath = Path.GetFullPath(manifestPath);
-        var resolvedTarget = ConfigurationManifestReader.ResolveDirectory(fullPath, filePath);
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (string.Equals(resolvedTarget, fullPath, comparison))
-        {
-            return Result.Failure(Error.FromMessages(
-                "Shared namespace file path cannot point to config-manifest.json.",
-                "manifest: shared namespace target cannot equal manifest path",
-                ErrorCategory.Validation));
-        }
-
-        var locked = ManifestFileLock.Acquire(fullPath, lockTimeout ?? ConfigurationManifestWriter.DefaultLockTimeout);
-        if (locked.IsFailure)
-            return Result.Failure(locked.Errors);
-
-        using var lockStream = locked.Value;
-
-        var existing = ConfigurationManifestReader.Read(fullPath);
-        if (existing.IsFailure)
-            return Result.Failure(existing.Errors);
-
-        var manifest = existing.Value ?? new ConfigurationManifest
-        {
-            KeyVaults = new Dictionary<string, VaultManifestEntry>(StringComparer.Ordinal),
-            Applications = new Dictionary<string, ApplicationManifestEntry>(StringComparer.Ordinal),
-        };
-
-        var registry = new Dictionary<string, string>(manifest.NamespaceRegistry ?? [], StringComparer.Ordinal)
-        {
-            [@namespace] = filePath,
-        };
-
-        return ManifestFileLock.Publish(fullPath, manifest with { NamespaceRegistry = registry });
-    }
-
-    /// <summary>
-    /// Opts an application declared in the manifest into a registered shared namespace.
+    /// Inspects manifest presence, private-file permissions, readability, structural validity, and entry counts.
     /// </summary>
     /// <param name="manifestPath">The configuration manifest path.</param>
-    /// <param name="applicationName">The application section name.</param>
-    /// <param name="namespace">The shared namespace registered in <c>namespaceRegistry</c>.</param>
-    /// <param name="lockTimeout">Optional bounded wait for the manifest lock; defaults to 10 seconds.</param>
-    public static Result AttachSharedNamespace(
-        string manifestPath,
-        string applicationName,
-        string @namespace,
-        TimeSpan? lockTimeout = null)
+    public static Result<ManifestHealthReport> CheckHealth(string manifestPath)
     {
         if (string.IsNullOrWhiteSpace(manifestPath))
-            return Result.Failure(ManifestPathBlank);
-        if (string.IsNullOrWhiteSpace(applicationName))
-            return Result.Failure(ApplicationNameBlank);
-
-        if (!ManifestNamespaceRegistry.IsValidNamespaceName(@namespace))
-        {
-            return Result.Failure(Error.FromMessages(
-                $"Invalid shared namespace name '{@namespace}'.",
-                $"manifest: '{@namespace}' is not a valid namespace identifier",
-                ErrorCategory.Validation));
-        }
+            return Result<ManifestHealthReport>.Failure(ManifestPathBlank);
 
         var fullPath = Path.GetFullPath(manifestPath);
-        var locked = ManifestFileLock.Acquire(fullPath, lockTimeout ?? ConfigurationManifestWriter.DefaultLockTimeout);
-        if (locked.IsFailure)
-            return Result.Failure(locked.Errors);
-
-        using var lockStream = locked.Value;
-
-        var existing = ConfigurationManifestReader.Read(fullPath);
-        if (existing.IsFailure)
-            return Result.Failure(existing.Errors);
-
-        var manifest = existing.Value;
-        if (manifest is null)
-            return Result.Failure(ConfigurationManifestReader.ManifestNotFound(fullPath, applicationName));
-
-        if (manifest.NamespaceRegistry is null || !manifest.NamespaceRegistry.ContainsKey(@namespace))
+        if (!File.Exists(fullPath))
         {
-            return Result.Failure(Error.FromMessages(
-                $"Shared namespace '{@namespace}' is not registered in namespaceRegistry.",
-                $"manifest: '{@namespace}' missing from namespaceRegistry",
-                ErrorCategory.NotFound));
+            return Result<ManifestHealthReport>.Success(new ManifestHealthReport
+            {
+                ManifestPath = fullPath,
+                Exists = false,
+                IsPrivateFile = false,
+                ApplicationCount = 0,
+                VaultCount = 0,
+                SharedNamespaceCount = 0,
+                Issues = [],
+            });
         }
 
-        if (manifest.Applications is null || !manifest.Applications.TryGetValue(applicationName, out var section))
-            return Result.Failure(ConfigurationManifestReader.ApplicationNotListed(fullPath, applicationName));
-
-        var current = section.SharedNamespaces ?? [];
-        if (current.Contains(@namespace, StringComparer.Ordinal))
-            return Result.Success();
-
-        var applications = new Dictionary<string, ApplicationManifestEntry>(manifest.Applications, StringComparer.Ordinal)
+        var issues = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void RecordErrors(IReadOnlyList<Error> errors)
         {
-            [applicationName] = section with { SharedNamespaces = [.. current, @namespace] },
-        };
+            foreach (var error in errors)
+            {
+                if (seen.Add(error.TechnicalMessage))
+                    issues.Add(error.TechnicalMessage);
+            }
+        }
 
-        return ManifestFileLock.Publish(fullPath, manifest with { Applications = applications });
+        var privateFile = DirectorySafety.VerifyPrivateFile(fullPath);
+        var isPrivate = privateFile.IsSuccess;
+        if (privateFile.IsFailure)
+            RecordErrors(privateFile.Errors);
+
+        var parentDir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(parentDir))
+        {
+            var parentSafe = DirectorySafety.Verify(parentDir);
+            if (parentSafe.IsFailure)
+                RecordErrors(parentSafe.Errors);
+        }
+
+        var read = ConfigurationManifestReader.Read(fullPath);
+        if (read.IsFailure || read.Value is null)
+        {
+            if (read.IsFailure)
+                RecordErrors(read.Errors);
+
+            return Result<ManifestHealthReport>.Success(new ManifestHealthReport
+            {
+                ManifestPath = fullPath,
+                Exists = true,
+                IsPrivateFile = isPrivate,
+                ApplicationCount = 0,
+                VaultCount = 0,
+                SharedNamespaceCount = 0,
+                Issues = issues,
+            });
+        }
+
+        var manifest = read.Value;
+        foreach (var (appName, section) in manifest.Applications ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
+            {
+                var missingDir = ConfigurationManifestReader.DirectoryNotNamed(fullPath, appName);
+                RecordErrors([missingDir]);
+                continue;
+            }
+
+            var resolvedDir = ConfigurationManifestReader.ResolveDirectory(fullPath, section.ConfigurationDirectory);
+            var dirSafe = DirectorySafety.Verify(resolvedDir);
+            if (dirSafe.IsFailure)
+                RecordErrors(dirSafe.Errors);
+        }
+
+        return Result<ManifestHealthReport>.Success(new ManifestHealthReport
+        {
+            ManifestPath = fullPath,
+            Exists = true,
+            IsPrivateFile = isPrivate,
+            ApplicationCount = manifest.Applications?.Count ?? 0,
+            VaultCount = manifest.KeyVaults?.Count ?? 0,
+            SharedNamespaceCount = manifest.NamespaceRegistry?.Count ?? 0,
+            Issues = issues,
+        });
     }
 
     private static ManifestApplicationInfo ToApplicationInfo(
@@ -278,14 +243,4 @@ public static class ConfigurationManifestAdmin
             ? [.. entry.Secrets.Keys.OrderBy(k => k, StringComparer.Ordinal)]
             : [],
     };
-
-    private static Error ManifestPathBlank { get; } = Error.FromMessages(
-        "The configuration manifest path is not valid.",
-        "manifest: manifestPath must not be blank",
-        ErrorCategory.Validation);
-
-    private static Error ApplicationNameBlank { get; } = Error.FromMessages(
-        "Application name is required.",
-        "manifest: application name must not be blank",
-        ErrorCategory.Validation);
 }

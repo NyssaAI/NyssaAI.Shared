@@ -133,8 +133,55 @@ public sealed class ConfigurationClientTests
         Assert.Empty(metadata);
     }
 
+    [Fact]
+    public async Task ClearCache_EvictsCachedVaultSecretsAcrossMaintainerSurface()
+    {
+        using var directory = new TemporaryDirectory();
+        var ct = TestContext.Current.CancellationToken;
+        var reads = 0;
+        var currentSecret = "initial-secret";
+        var innerVault = new CountingVault(() =>
+        {
+            reads++;
+            return currentSecret;
+        });
+        var cache = new NyssaAI.Configuration.CloudKeyVaults.SecretCacheInMemory();
+        var cachingVault = new NyssaAI.Configuration.CloudKeyVaults.CloudKeyVaultCaching(innerVault, cacheTTLSeconds: 60, cache: cache, providerName: "vault");
+        var provider = new NyssaAI.Configuration.CloudKeyVaults.CloudKeyVaultProvider(cachingVault, "vault");
+        var store = ConfigurationStore.Create(
+            new ConfigurationDocumentFactoryLocalFile(directory.Path),
+            [provider],
+            [],
+            secretCache: cache).ThrowIfError();
+        using var client = new ConfigurationClient(store);
+
+        await client.SetAsync("mail", "password", "ignored", "vault", ct);
+        Assert.Equal("initial-secret", await client.GetAsync("mail", "password", ct));
+        Assert.Equal("initial-secret", await client.GetAsync("mail", "password", ct));
+        Assert.Equal(1, reads);
+
+        currentSecret = "rotated-remotely";
+        Assert.Equal("initial-secret", await client.GetAsync("mail", "password", ct));
+
+        ((IConfigurationMaintainer)client).ClearCache();
+        Assert.Equal("rotated-remotely", await client.GetAsync("mail", "password", ct));
+        Assert.Equal(2, reads);
+    }
+
     private static ConfigurationClient CreateClient(TemporaryDirectory directory, IConfigurationProvider provider) =>
         new(ConfigurationStore.Create(new ConfigurationDocumentFactoryLocalFile(directory.Path), [provider]).ThrowIfError());
+
+    private sealed class CountingVault(Func<string> readSecret) : ICloudKeyVault
+    {
+        public ValueTask<Result<string?>> ReadAsync(ConfigurationPointer pointer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(Result<string?>.Success(readSecret()));
+
+        public ValueTask<Result<ConfigurationPointer>> WriteAsync(string @namespace, string key, string value, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(ConfigurationPointer.Parse("vault", $"{@namespace}/{key}"));
+
+        public ValueTask<Result<ConfigurationRemoval>> RemoveAsync(ConfigurationPointer pointer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(Result<ConfigurationRemoval>.Success(new ConfigurationRemoval { RemoteValueRemains = false }));
+    }
 
     private sealed class FailingProvider : IConfigurationProvider
     {

@@ -1,8 +1,9 @@
-// Responsibility: High-level store coordinating namespace document operations, cipher sealing, external vaults, OAuth grants, and crash recovery.
+// Responsibility: High-level store coordinating namespace document operations, cipher sealing, external vaults, OAuth grants, cache eviction, and crash recovery.
 // Public interface:
 // `-- ConfigurationStore
 //     +-- authorize(namespace, key, options, signal)
 //     +-- authorizeProvider(providerName, signal)
+//     +-- clearCache()
 //     +-- get(namespace, key, signal)
 //     +-- getAvailableSecretProviders()
 //     +-- getNamespace(namespace, signal)
@@ -38,6 +39,7 @@ import type { ConfigurationEntryMetadata } from "./ConfigurationEntryMetadata.js
 import type { ConfigurationMove } from "./ConfigurationMove.js";
 import type { IConfigurationCipher } from "../encryption/IConfigurationCipher.js";
 import type { IVaultProvider } from "../vault/IVaultProvider.js";
+import type { SecretCache } from "../vault/SecretCache.js";
 import type { OAuthOptions } from "../oauth/OAuthOptions.js";
 import type { IOAuthFlowClient } from "../oauth/IOAuthFlowClient.js";
 import type { IBrowserLauncher } from "../oauth/IBrowserLauncher.js";
@@ -46,7 +48,7 @@ const storeLogger = getLogger("nyssa_ai_configuration.store");
 
 /**
  * ConfigurationStore maps namespace names to document files and transparently seals/unseals values,
- * routes remote vault entries, refreshes OAuth tokens, and coordinates guarded two-phase recovery.
+ * routes remote vault entries, refreshes OAuth tokens, evicts cached secrets, and coordinates two-phase recovery.
  */
 export class ConfigurationStore {
   private readonly _vaultCredentials: ReadonlyMap<string, { readonly namespace: string; readonly key: string }>;
@@ -61,11 +63,15 @@ export class ConfigurationStore {
     lockTimeoutMs: number = 10000,
     cipher?: IConfigurationCipher | undefined,
     options?: {
-      readonly vaultProviders?: ReadonlyMap<string, IVaultProvider> | undefined; readonly vaultCredentials?: ReadonlyMap<string, { readonly namespace: string; readonly key: string }> | undefined;
+      readonly vaultProviders?: ReadonlyMap<string, IVaultProvider> | undefined;
+      readonly vaultCredentials?: ReadonlyMap<string, { readonly namespace: string; readonly key: string }> | undefined;
       readonly vaultAuth?: ReadonlyMap<string, { readonly namespace: string; readonly key: string; readonly options?: OAuthOptions | undefined }> | undefined;
-      readonly oauthClient?: IOAuthFlowClient | undefined; readonly browserLauncher?: IBrowserLauncher | undefined;
-      readonly clock?: (() => number) | undefined; readonly namespaceFiles?: Readonly<Record<string, string>> | undefined;
+      readonly oauthClient?: IOAuthFlowClient | undefined;
+      readonly browserLauncher?: IBrowserLauncher | undefined;
+      readonly clock?: (() => number) | undefined;
+      readonly namespaceFiles?: Readonly<Record<string, string>> | undefined;
       readonly recoveryProtector?: ConfigurationRecoveryTokenProtector | undefined;
+      readonly secretCache?: SecretCache | undefined;
     }
   ) {
     const resolvedDir = path.resolve(configurationDirectory);
@@ -75,10 +81,24 @@ export class ConfigurationStore {
     const oauthManager = new OAuthTokenManager(resolvedDir, cipher, options?.oauthClient, options?.browserLauncher, options?.clock);
     const journalManager = new PendingJournalManager(resolvedDir);
     this._resolver = new ConfigurationEntryResolver(
-      resolvedDir, lockTimeoutMs, cipher, vaultProviders, this._vaultCredentials, oauthManager, journalManager, options?.namespaceFiles);
+      resolvedDir,
+      lockTimeoutMs,
+      cipher,
+      vaultProviders,
+      this._vaultCredentials,
+      oauthManager,
+      journalManager,
+      options?.namespaceFiles,
+      options?.secretCache
+    );
     this._recoveryCoordinator = new ConfigurationRecoveryCoordinator(this._resolver, options?.recoveryProtector);
     this._namespaceHandler = new NamespaceDocumentHandler(this._resolver, this._recoveryCoordinator);
     this._mover = new ConfigurationMover(this._resolver, this._recoveryCoordinator);
+  }
+
+  /** Evicts all cached cloud vault secrets held by this store. */
+  public clearCache(): void {
+    this._resolver.clearCache();
   }
 
   public setDocumentWriteInterceptor(interceptor?: (namespace: string) => Result<void>): void {
@@ -92,9 +112,7 @@ export class ConfigurationStore {
   public async resolveVaultCredential(vaultName: string, signal?: AbortSignal): Promise<Result<string>> {
     signal?.throwIfAborted();
     const cred = this._vaultCredentials.get(vaultName);
-    if (!cred) {
-      return fail(`configuration: provider '${vaultName}' declares no credential in the manifest`, "Validation");
-    }
+    if (!cred) return fail(`configuration: provider '${vaultName}' declares no credential in the manifest`, "Validation");
 
     const res = await this.get(cred.namespace, cred.key, signal);
     if (!res.ok) {
@@ -106,7 +124,6 @@ export class ConfigurationStore {
       }
       return res;
     }
-
     return ok(typeof res.value === "string" ? res.value : JSON.stringify(res.value));
   }
 
@@ -118,8 +135,7 @@ export class ConfigurationStore {
     const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
     if (!replayRes.ok) return replayRes;
 
-    const doc = this._resolver.getDocument(namespace);
-    const readRes = await doc.read(signal);
+    const readRes = await this._resolver.getDocument(namespace).read(signal);
     if (!readRes.ok) return readRes;
 
     const entry = readRes.value[key];
@@ -166,21 +182,13 @@ export class ConfigurationStore {
       const circularRes = this._resolver.checkCircularCredential(targetProvider, namespace, key);
       if (!circularRes.ok) return circularRes;
 
-      const buildRes = await this._resolver.prepareEntryForProvider(
-        namespace,
-        key,
-        value,
-        targetProvider,
-        signal
-      );
+      const buildRes = await this._resolver.prepareEntryForProvider(namespace, key, value, targetProvider, signal);
       if (!buildRes.ok) return buildRes;
 
       if (buildRes.value.vaultWrite) {
         const vw = buildRes.value.vaultWrite;
         const vault = this._resolver.vaultProviders.get(vw.provider);
-        if (!vault) {
-          return fail(`Configuration provider '${vw.provider}' is not registered.`, "Validation");
-        }
+        if (!vault) return fail(`Configuration provider '${vw.provider}' is not registered.`, "Validation");
         const setSecretRes = await vault.setSecret(vw.secretName, vw.value, signal);
         if (!setSecretRes.ok) return setSecretRes;
       }
@@ -242,15 +250,12 @@ export class ConfigurationStore {
 
       const existing = current[key]!;
       const providerName = this._resolver.normalizeProviderName(existing);
-
       const circularRes = this._resolver.checkCircularCredential(providerName, namespace, key);
       if (!circularRes.ok) return circularRes;
 
       if (providerName !== "Default" && providerName !== "literal" && providerName !== "aesLocal" && providerName !== "oauth") {
         const vault = this._resolver.vaultProviders.get(providerName);
-        if (!vault) {
-          return fail(`Configuration provider '${providerName}' is not registered.`, "Validation");
-        }
+        if (!vault) return fail(`Configuration provider '${providerName}' is not registered.`, "Validation");
         const secretName = typeof existing.value === "string" ? existing.value : `${namespace}/${key}`;
         const delRes = await vault.deleteSecret(secretName, signal);
         if (!delRes.ok) return delRes;
@@ -290,20 +295,14 @@ export class ConfigurationStore {
     const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
     if (!replayRes.ok) return replayRes;
 
-    const doc = this._resolver.getDocument(namespace);
-    return doc.modify(async (current) => {
+    return this._resolver.getDocument(namespace).modify(async (current) => {
       const existing = current[key];
       const existingProvider = this._resolver.normalizeProviderName(existing);
       if (existing !== undefined && existingProvider !== "aesLocal" && existingProvider !== "oauth") {
-        return fail(
-          `configuration: '${namespace}/${key}' is held by '${existingProvider}'; use move to change where it lives`,
-          "Conflict"
-        );
+        return fail(`configuration: '${namespace}/${key}' is held by '${existingProvider}'; use move to change where it lives`, "Conflict");
       }
-
       const authRes = await this._resolver.oauthManager.authorize(namespace, key, options, signal);
       if (!authRes.ok) return authRes;
-
       current[key] = authRes.value;
       return ok(current);
     }, signal);
@@ -312,12 +311,8 @@ export class ConfigurationStore {
   public async authorizeProvider(providerName: string, signal?: AbortSignal): Promise<Result<void>> {
     signal?.throwIfAborted();
     const info = this._vaultAuth.get(providerName);
-    if (!info) {
-      return fail(`Provider '${providerName}' is not configured with an OAuth credential.`, "Validation");
-    }
-    if (!info.options) {
-      return fail(`Provider '${providerName}' does not supply OAuth authorization options.`, "Validation");
-    }
+    if (!info) return fail(`Provider '${providerName}' is not configured with an OAuth credential.`, "Validation");
+    if (!info.options) return fail(`Provider '${providerName}' does not supply OAuth authorization options.`, "Validation");
     return this.authorize(info.namespace, info.key, info.options, signal);
   }
 
@@ -329,14 +324,11 @@ export class ConfigurationStore {
     const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
     if (!replayRes.ok) return replayRes;
 
-    const doc = this._resolver.getDocument(namespace);
-    const readRes = await doc.read(signal);
+    const readRes = await this._resolver.getDocument(namespace).read(signal);
     if (!readRes.ok) return readRes;
 
     const existing = readRes.value[key];
-    if (!existing) {
-      return fail(`No OAuth entry found at '${namespace}/${key}'.`, "NotFound");
-    }
+    if (!existing) return fail(`No OAuth entry found at '${namespace}/${key}'.`, "NotFound");
 
     const optsRes = this._resolver.oauthManager.extractGrantOptions(namespace, key, existing);
     if (!optsRes.ok) return optsRes;

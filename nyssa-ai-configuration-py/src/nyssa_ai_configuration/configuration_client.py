@@ -4,6 +4,7 @@
 #     +-- authorize(namespace, key, options, browser_launcher)
 #     +-- authorize_provider(provider_name, browser_launcher)
 #     +-- capture_secret(namespace, key, options)
+#     +-- clear_cache()
 #     +-- create(options, keyring, vault_factories, oauth_flow_client, browser_launcher, clock, secret_cache, manifest_keyring)
 #     +-- get(namespace, key)
 #     +-- get_as(namespace, key, target_type)
@@ -259,6 +260,10 @@ class ConfigurationClient:
     def recover(self, handle: ConfigurationRecoveryHandle) -> Result[ConfigurationRecoveryOutcome]:
         """Resume and reconcile an interrupted multi-step configuration operation."""
         return self._store.recover(handle)
+
+    def clear_cache(self) -> None:
+        """Evict all cached entries from the underlying in-memory SecretCache."""
+        self._store.clear_cache()
 
     @staticmethod
     def _to_jsonable(value: object) -> object:

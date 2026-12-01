@@ -26,6 +26,9 @@ internal interface IConfigurationProvider
     /// <summary>The optional vault capability used from the original attempt onward.</summary>
     CloudKeyVaults.ICloudKeyVaultRecovery? Recovery => null;
 
+    /// <summary>Evicts any cached remote secrets held by this provider.</summary>
+    void ClearCache() { }
+
     /// <summary>Resolves a stored entry back into its value.</summary>
     /// <param name="entry">The stored entry to resolve.</param>
     /// <param name="namespace">The namespace the entry is addressed under.</param>

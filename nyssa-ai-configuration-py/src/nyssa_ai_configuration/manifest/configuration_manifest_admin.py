@@ -1,39 +1,51 @@
-# Responsibility: Administrative operations for reading manifest metadata and managing registered shared namespaces.
+# Responsibility: Administrative operations for manifest metadata, application CRUD, shared namespaces, vault operations, and health checks.
 # Public interface:
 # `-- ConfigurationManifestAdmin
 #     +-- attach_shared_namespace(manifest_path, application_name, namespace, lock_timeout_ms)
+#     +-- check_health(manifest_path)
+#     +-- delete_vault_secret(manifest_path, vault_name, secret_id, keyring, vault_factories)
 #     +-- list_application_namespaces(manifest_path, application_name)
 #     +-- read_manifest(manifest_path)
-#     `-- register_shared_namespace(manifest_path, namespace, file_path, lock_timeout_ms)
-"""Manifest administration API for reading metadata and managing shared namespaces."""
+#     +-- register_shared_namespace(manifest_path, namespace, file_path, lock_timeout_ms)
+#     +-- remove_application(manifest_path, application_name, lock_timeout_ms)
+#     +-- rename_vault_secret(manifest_path, vault_name, secret_id, new_key, keyring, vault_factories)
+#     +-- scan_vault(manifest_path, vault_name, keyring, vault_factories)
+#     +-- set_application(manifest_path, application_name, configuration_directory, lock_timeout_ms, manifest_lock_timeout_ms)
+#     +-- share_namespace(manifest_path, namespace, application_name, source_application_name, lock_timeout_ms)
+#     `-- unshare_namespace(manifest_path, namespace, application_name, lock_timeout_ms)
+"""Manifest administration API for metadata, applications, shared namespaces, vault operations, and health checks."""
 
 from __future__ import annotations
 
-import logging
-import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from nyssa_ai_configuration.file_security.directory_safety import DirectorySafety
-from nyssa_ai_configuration.file_security.file_lock import FileLock
-from nyssa_ai_configuration.file_security.protected_file_system import ProtectedFileSystem
+from nyssa_ai_result import Result, fail, ok
+
+from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_factory import CloudKeyVaultFactory
+from nyssa_ai_configuration.cloud_key_vaults.types import VaultSecretMetadata
+from nyssa_ai_configuration.keyring.keyring import Keyring
 from nyssa_ai_configuration.manifest.configuration_manifest_reader import ConfigurationManifestReader
-from nyssa_ai_configuration.manifest.configuration_manifest_writer import ConfigurationManifestWriter
+from nyssa_ai_configuration.manifest.manifest_application_manager import ManifestApplicationManager
+from nyssa_ai_configuration.manifest.manifest_health_checker import ManifestHealthChecker
+from nyssa_ai_configuration.manifest.manifest_namespace_sharer import ManifestNamespaceSharer
+from nyssa_ai_configuration.manifest.manifest_vault_scanner import ManifestVaultScanner
 from nyssa_ai_configuration.manifest.namespace_registry import NamespaceRegistry
 from nyssa_ai_configuration.manifest.types import (
     ManifestApplicationInfo,
+    ManifestHealthReport,
     ManifestNamespaceInfo,
     ManifestSnapshot,
     ManifestVaultInfo,
 )
-from nyssa_ai_result import Result, fail, ok
+from nyssa_ai_configuration.values.types import ConfigurationRemoval
 
 _DEFAULT_LOCK_TIMEOUT_MS: Final[int] = 10000
-_ADMIN_LOGGER: Final[logging.Logger] = logging.getLogger("nyssa_ai_configuration.manifest_admin")
 
 
 class ConfigurationManifestAdmin:
-    """Administrative operations for reading manifest metadata and managing registered shared namespaces."""
+    """Administrative operations for reading manifest metadata, managing applications, sharing namespaces, and scanning vaults."""
 
     @staticmethod
     def read_manifest(manifest_path: str | Path) -> Result[ManifestSnapshot]:
@@ -81,6 +93,36 @@ class ConfigurationManifestAdmin:
         )
 
     @staticmethod
+    def set_application(
+        manifest_path: str | Path,
+        application_name: str,
+        configuration_directory: str | Path | None = None,
+        lock_timeout_ms: int | None = None,
+        manifest_lock_timeout_ms: int = _DEFAULT_LOCK_TIMEOUT_MS,
+    ) -> Result[None]:
+        """Create or update an application in manifest_path while preserving sharedNamespaces and omitted fields."""
+        return ManifestApplicationManager.set_application(
+            manifest_path=manifest_path,
+            application_name=application_name,
+            configuration_directory=configuration_directory,
+            lock_timeout_ms=lock_timeout_ms,
+            manifest_lock_timeout_ms=manifest_lock_timeout_ms,
+        )
+
+    @staticmethod
+    def remove_application(
+        manifest_path: str | Path,
+        application_name: str,
+        lock_timeout_ms: int = _DEFAULT_LOCK_TIMEOUT_MS,
+    ) -> Result[None]:
+        """Remove an application from manifest_path and clean up unreferenced namespaceRegistry entries."""
+        return ManifestApplicationManager.remove_application(
+            manifest_path=manifest_path,
+            application_name=application_name,
+            lock_timeout_ms=lock_timeout_ms,
+        )
+
+    @staticmethod
     def list_application_namespaces(
         manifest_path: str | Path,
         application_name: str,
@@ -120,14 +162,8 @@ class ConfigurationManifestAdmin:
 
         for shared_name in section.shared_namespaces:
             rel_path = doc.namespace_registry.get(shared_name)
-            exists = bool(
-                rel_path is not None and NamespaceRegistry.resolve_path(resolved, rel_path).is_file()
-            )
-            entries[shared_name] = ManifestNamespaceInfo(
-                namespace=shared_name,
-                is_shared=True,
-                exists_on_disk=exists,
-            )
+            exists = bool(rel_path is not None and NamespaceRegistry.resolve_path(resolved, rel_path).is_file())
+            entries[shared_name] = ManifestNamespaceInfo(namespace=shared_name, is_shared=True, exists_on_disk=exists)
 
         return ok(sorted(entries.values(), key=lambda item: item.namespace))
 
@@ -139,49 +175,12 @@ class ConfigurationManifestAdmin:
         lock_timeout_ms: int | None = None,
     ) -> Result[None]:
         """Register or update a shared namespace file path in root namespaceRegistry under lock."""
-        text_path = str(manifest_path).strip()
-        if not text_path:
-            return fail("manifest: manifestPath must not be blank", "Validation")
-        if not NamespaceRegistry.is_valid_namespace_name(namespace):
-            return fail(f"manifest: '{namespace}' is not a valid namespace identifier", "Validation")
-        if not isinstance(file_path, str) or not file_path.strip() or any(ord(c) < 32 or ord(c) == 127 for c in file_path):
-            return fail(
-                "manifest: shared namespace file path was blank or contained control characters",
-                "Validation",
-            )
-        timeout_val = lock_timeout_ms if lock_timeout_ms is not None else _DEFAULT_LOCK_TIMEOUT_MS
-        if timeout_val <= 0:
-            return fail("lockTimeoutMs must be a positive integer.", "Validation")
-
-        resolved = Path(text_path).resolve()
-        resolved_target = NamespaceRegistry.resolve_path(resolved, file_path)
-        if os.path.normcase(str(resolved_target)) == os.path.normcase(str(resolved)):
-            return fail("manifest: shared namespace target cannot equal manifest path", "Validation")
-
-        prep_res = ConfigurationManifestWriter._prepare_parent(resolved)
-        if not prep_res.ok:
-            return prep_res
-
-        lock = FileLock(resolved, timeout_ms=timeout_val)
-        acq = lock.acquire()
-        if not acq.ok:
-            return acq
-        try:
-            existing_res = ConfigurationManifestWriter._load_existing(resolved)
-            if not existing_res.ok:
-                return existing_res
-            existing_doc, apps_dict, namespace_registry = existing_res.value
-            namespace_registry[namespace] = file_path
-            serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
-            )
-            write_res = ProtectedFileSystem.create_file(resolved, serialized)
-            if not write_res.ok:
-                return write_res
-            _ADMIN_LOGGER.debug("Registered shared namespace %s", namespace)
-            return ok(None)
-        finally:
-            lock.release()
+        return ManifestNamespaceSharer.register_shared_namespace(
+            manifest_path=manifest_path,
+            namespace=namespace,
+            file_path=file_path,
+            lock_timeout_ms=lock_timeout_ms,
+        )
 
     @staticmethod
     def attach_shared_namespace(
@@ -191,57 +190,97 @@ class ConfigurationManifestAdmin:
         lock_timeout_ms: int | None = None,
     ) -> Result[None]:
         """Opt an application declared in the manifest into a registered shared namespace."""
-        text_path = str(manifest_path).strip()
-        if not text_path:
-            return fail("manifest: manifestPath must not be blank", "Validation")
-        if not application_name or not application_name.strip():
-            return fail("manifest: application name must not be blank", "Validation")
-        if not NamespaceRegistry.is_valid_namespace_name(namespace):
-            return fail(f"manifest: '{namespace}' is not a valid namespace identifier", "Validation")
-        timeout_val = lock_timeout_ms if lock_timeout_ms is not None else _DEFAULT_LOCK_TIMEOUT_MS
-        if timeout_val <= 0:
-            return fail("lockTimeoutMs must be a positive integer.", "Validation")
+        return ManifestNamespaceSharer.attach_shared_namespace(
+            manifest_path=manifest_path,
+            application_name=application_name,
+            namespace=namespace,
+            lock_timeout_ms=lock_timeout_ms,
+        )
 
-        resolved = Path(text_path).resolve()
-        if not resolved.exists():
-            return fail(f"manifest: no manifest at '{resolved}'", "NotFound")
+    @staticmethod
+    def share_namespace(
+        manifest_path: str | Path,
+        namespace: str,
+        application_name: str,
+        source_application_name: str | None = None,
+        lock_timeout_ms: int = _DEFAULT_LOCK_TIMEOUT_MS,
+    ) -> Result[None]:
+        """Share namespace with application_name using shared/<namespace>.json, optionally promoting source app file."""
+        return ManifestNamespaceSharer.share_namespace(
+            manifest_path=manifest_path,
+            namespace=namespace,
+            application_name=application_name,
+            source_application_name=source_application_name,
+            lock_timeout_ms=lock_timeout_ms,
+        )
 
-        parent_safe = DirectorySafety.verify(resolved.parent)
-        if not parent_safe.ok:
-            return parent_safe
+    @staticmethod
+    def unshare_namespace(
+        manifest_path: str | Path,
+        namespace: str,
+        application_name: str,
+        lock_timeout_ms: int = _DEFAULT_LOCK_TIMEOUT_MS,
+    ) -> Result[None]:
+        """Detach namespace from application_name and remove unreferenced namespaceRegistry entry."""
+        return ManifestNamespaceSharer.unshare_namespace(
+            manifest_path=manifest_path,
+            namespace=namespace,
+            application_name=application_name,
+            lock_timeout_ms=lock_timeout_ms,
+        )
 
-        lock = FileLock(resolved, timeout_ms=timeout_val)
-        acq = lock.acquire()
-        if not acq.ok:
-            return acq
-        try:
-            existing_res = ConfigurationManifestWriter._load_existing(resolved)
-            if not existing_res.ok:
-                return existing_res
-            existing_doc, apps_dict, namespace_registry = existing_res.value
-            if namespace not in namespace_registry:
-                return fail(f"manifest: '{namespace}' missing from namespaceRegistry", "NotFound")
-            raw_section = apps_dict.get(application_name)
-            if not isinstance(raw_section, dict):
-                return fail(f"manifest: '{resolved}' has no section for '{application_name}'", "NotFound")
+    @staticmethod
+    def scan_vault(
+        manifest_path: str | Path,
+        vault_name: str,
+        keyring: Keyring | None = None,
+        vault_factories: Sequence[CloudKeyVaultFactory] | None = None,
+    ) -> Result[list[VaultSecretMetadata]]:
+        """Unseal vault_name from manifest_path and return metadata-only VaultSecretMetadata entries sorted by key."""
+        return ManifestVaultScanner.scan_vault(
+            manifest_path=manifest_path,
+            vault_name=vault_name,
+            keyring=keyring,
+            vault_factories=vault_factories,
+        )
 
-            raw_shared = raw_section.get("sharedNamespaces")
-            current_shared: list[str] = (
-                [str(item) for item in raw_shared] if isinstance(raw_shared, list) else []
-            )
-            if namespace in current_shared:
-                return ok(None)
+    @staticmethod
+    def rename_vault_secret(
+        manifest_path: str | Path,
+        vault_name: str,
+        secret_id: str,
+        new_key: str,
+        keyring: Keyring | None = None,
+        vault_factories: Sequence[CloudKeyVaultFactory] | None = None,
+    ) -> Result[None]:
+        """Unseal vault_name from manifest_path and rename a secret in place by its provider-native identifier."""
+        return ManifestVaultScanner.rename_vault_secret(
+            manifest_path=manifest_path,
+            vault_name=vault_name,
+            secret_id=secret_id,
+            new_key=new_key,
+            keyring=keyring,
+            vault_factories=vault_factories,
+        )
 
-            updated_section = dict(raw_section)
-            updated_section["sharedNamespaces"] = [*current_shared, namespace]
-            apps_dict[application_name] = updated_section
-            serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
-            )
-            write_res = ProtectedFileSystem.create_file(resolved, serialized)
-            if not write_res.ok:
-                return write_res
-            _ADMIN_LOGGER.debug("Attached shared namespace %s to %s", namespace, application_name)
-            return ok(None)
-        finally:
-            lock.release()
+    @staticmethod
+    def delete_vault_secret(
+        manifest_path: str | Path,
+        vault_name: str,
+        secret_id: str,
+        keyring: Keyring | None = None,
+        vault_factories: Sequence[CloudKeyVaultFactory] | None = None,
+    ) -> Result[ConfigurationRemoval]:
+        """Unseal vault_name from manifest_path and delete a secret directly by its provider-native identifier."""
+        return ManifestVaultScanner.delete_vault_secret(
+            manifest_path=manifest_path,
+            vault_name=vault_name,
+            secret_id=secret_id,
+            keyring=keyring,
+            vault_factories=vault_factories,
+        )
+
+    @staticmethod
+    def check_health(manifest_path: str | Path) -> Result[ManifestHealthReport]:
+        """Inspect manifest_path permissions, structure, and directories without decrypting secrets."""
+        return ManifestHealthChecker.check_health(manifest_path)

@@ -156,6 +156,7 @@ class ConfigurationBootstrap:
             protector,
             clock,
             namespace_files,
+            secret_cache,
         )
         store_box.append(store)
         return ok((app_name, config_dir, timeout_ms, store, vault_auth))

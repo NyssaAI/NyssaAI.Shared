@@ -23,6 +23,7 @@ internal sealed class ConfigurationStore : IConfigurationValues
     private readonly ConfigurationRecoveryCoordinator _recoveryCoordinator;
     private readonly ConfigurationEntryHandler _entryHandler;
     private readonly NamespaceDocumentHandler _namespaceHandler;
+    private readonly ISecretCache? _secretCache;
 
     /// <summary>Creates a store over one document factory with no providers; every entry is a literal.</summary>
     /// <param name="documents">The factory that opens a namespace's document.</param>
@@ -39,9 +40,11 @@ internal sealed class ConfigurationStore : IConfigurationValues
         IConfigurationDocumentFactory documents,
         ConfigurationProviderRegistry registry,
         ILogger? logger,
-        IRecovery? recovery = null)
+        IRecovery? recovery = null,
+        ISecretCache? secretCache = null)
     {
         _registry = registry;
+        _secretCache = secretCache;
         _recoveryCoordinator = new ConfigurationRecoveryCoordinator(documents, registry.GetProvider, recovery);
         _entryHandler = new ConfigurationEntryHandler(documents, registry, _recoveryCoordinator, logger);
         _namespaceHandler = new NamespaceDocumentHandler(
@@ -75,17 +78,19 @@ internal sealed class ConfigurationStore : IConfigurationValues
     /// <param name="credentials">Which entry each authenticating provider signs in with.</param>
     /// <param name="logger">The logger failures are reported to, if any.</param>
     /// <param name="recovery">The application-scoped recovery handle protector, when composed.</param>
+    /// <param name="secretCache">Optional host-registered secret cache cleared on <see cref="ClearCache"/>.</param>
     public static Result<ConfigurationStore> Create(
         IConfigurationDocumentFactory documents,
         IEnumerable<IConfigurationProvider> providers,
         IEnumerable<ProviderCredential> credentials,
         ILogger? logger = null,
-        IRecovery? recovery = null)
+        IRecovery? recovery = null,
+        ISecretCache? secretCache = null)
     {
         var registry = ConfigurationProviderRegistry.Create(documents, providers, credentials, logger);
         return registry.IsFailure
             ? Result<ConfigurationStore>.Failure(registry.Errors)
-            : Result<ConfigurationStore>.Success(new ConfigurationStore(documents, registry.Value, logger, recovery));
+            : Result<ConfigurationStore>.Success(new ConfigurationStore(documents, registry.Value, logger, recovery, secretCache));
     }
 
     /// <summary>
@@ -146,6 +151,14 @@ internal sealed class ConfigurationStore : IConfigurationValues
     /// <inheritdoc/>
     public IReadOnlyList<string> GetAvailableSecretProviders() =>
         _registry.GetAvailableSecretProviders();
+
+    /// <inheritdoc/>
+    public void ClearCache()
+    {
+        _registry.ClearCaches();
+        try { _secretCache?.Clear(); }
+        catch { /* Fail-open */ }
+    }
 
     /// <inheritdoc/>
     public ValueTask<Result<IReadOnlyList<string>>> ListAsync(string @namespace, CancellationToken cancellationToken = default) =>

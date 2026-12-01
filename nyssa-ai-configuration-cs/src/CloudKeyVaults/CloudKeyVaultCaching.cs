@@ -170,6 +170,39 @@ public sealed class CloudKeyVaultCaching : ICloudKeyVault, ICloudKeyVaultRecover
         return await _inner.RemoveAsync(pointer, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public ValueTask<Result<IReadOnlyList<VaultSecretMetadata>>> ListSecretsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return _inner.ListSecretsAsync(cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<Result> RenameSecretAsync(
+        string secretId,
+        string newKey,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var res = await _inner.RenameSecretAsync(secretId, newKey, cancellationToken).ConfigureAwait(false);
+        if (res.IsSuccess)
+            ClearCache();
+        return res;
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<Result<ConfigurationRemoval>> DeleteSecretByIdAsync(
+        string secretId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var res = await _inner.DeleteSecretByIdAsync(secretId, cancellationToken).ConfigureAwait(false);
+        if (res.IsSuccess)
+            ClearCache();
+        return res;
+    }
+
     /// <summary>Evicts all entries from the underlying <see cref="ISecretCache"/> (fail-open).</summary>
     public void ClearCache()
     {

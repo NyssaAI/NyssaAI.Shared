@@ -88,6 +88,32 @@ public sealed class CloudKeyVaultProviderTests
         Assert.Null(vault.RemovedPointer);
     }
 
+    [Fact]
+    public async Task DefaultListSecretsAsync_OnCustomVaultWithoutOverride_ReturnsValidationFailure()
+    {
+        ICloudKeyVault vault = new FakeVault();
+
+        var listed = await vault.ListSecretsAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(listed.IsFailure);
+        Assert.Equal(ErrorCategory.Validation, listed.Errors[0].Category);
+    }
+
+    [Fact]
+    public async Task DefaultRenameAndDeleteByIdAsync_OnCustomVaultWithoutOverride_ReturnsValidationFailure()
+    {
+        ICloudKeyVault vault = new FakeVault();
+        var ct = TestContext.Current.CancellationToken;
+
+        var renamed = await vault.RenameSecretAsync("id-1", "new/key", ct);
+        var deleted = await vault.DeleteSecretByIdAsync("id-1", ct);
+
+        Assert.True(renamed.IsFailure);
+        Assert.Equal(ErrorCategory.Validation, renamed.Errors[0].Category);
+        Assert.True(deleted.IsFailure);
+        Assert.Equal(ErrorCategory.Validation, deleted.Errors[0].Category);
+    }
+
     // Files secrets under an identifier of its own, which is what a real store does and what the
     // provider must not assume away.
     private sealed class FakeVault : ICloudKeyVault

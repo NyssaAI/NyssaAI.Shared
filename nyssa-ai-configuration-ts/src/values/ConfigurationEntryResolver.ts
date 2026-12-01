@@ -1,14 +1,15 @@
-// Responsibility: Entry sealing, unsealing, provider resolution, circular credential checks, and journal replay for ConfigurationStore.
+// Responsibility: Entry sealing, unsealing, provider resolution, circular credential checks, cache eviction, and journal replay for ConfigurationStore.
 // Public interface:
 // `-- ConfigurationEntryResolver
 //     +-- canonicalProvider(provider)
 //     +-- checkCircularCredential(providerName, namespace, key)
+//     +-- clearCache()
 //     +-- getAvailableSecretProviders()
 //     +-- getDocument(namespace)
 //     +-- getDocumentPath(namespace)
 //     +-- invokeWriteInterceptor(namespace)
 //     +-- journalManager
-//     +-- new(configurationDirectory, lockTimeoutMs, cipher, vaultProviders, vaultCredentials, oauthManager, journalManager, namespaceFiles)
+//     +-- new(configurationDirectory, lockTimeoutMs, cipher, vaultProviders, vaultCredentials, oauthManager, journalManager, namespaceFiles, secretCache)
 //     +-- normalizeProviderName(entry)
 //     +-- oauthManager
 //     +-- prepareEntryForProvider(namespace, key, value, providerName, signal)
@@ -27,10 +28,12 @@ import { PendingJournalManager } from "../recovery/PendingJournalManager.js";
 import type { ConfigurationValue } from "./ConfigurationValue.js";
 import type { IConfigurationCipher } from "../encryption/IConfigurationCipher.js";
 import type { IVaultProvider } from "../vault/IVaultProvider.js";
+import type { SecretCache } from "../vault/SecretCache.js";
+import { VaultProviderCaching } from "../vault/VaultProviderCaching.js";
 
 /**
  * ConfigurationEntryResolver encapsulates provider normalization, cipher sealing/unsealing,
- * external vault secret resolution, OAuth token refresh delegation, and pending journal replay.
+ * external vault secret resolution, OAuth token refresh delegation, cache eviction, and pending journal replay.
  */
 export class ConfigurationEntryResolver {
   public readonly vaultProviders: ReadonlyMap<string, IVaultProvider>;
@@ -42,6 +45,7 @@ export class ConfigurationEntryResolver {
   private readonly _lockTimeoutMs: number;
   private readonly _cipher?: IConfigurationCipher | undefined;
   private readonly _vaultCredentials: ReadonlyMap<string, { readonly namespace: string; readonly key: string }>;
+  private readonly _secretCache?: SecretCache | undefined;
   private _documentWriteInterceptor?: ((namespace: string) => Result<void>) | undefined;
 
   public constructor(
@@ -52,7 +56,8 @@ export class ConfigurationEntryResolver {
     vaultCredentials: ReadonlyMap<string, { readonly namespace: string; readonly key: string }>,
     oauthManager: OAuthTokenManager,
     journalManager: PendingJournalManager,
-    namespaceFiles: Readonly<Record<string, string>> = {}
+    namespaceFiles: Readonly<Record<string, string>> = {},
+    secretCache?: SecretCache | undefined
   ) {
     this._configurationDirectory = configurationDirectory;
     this._namespaceFiles = namespaceFiles;
@@ -62,6 +67,25 @@ export class ConfigurationEntryResolver {
     this._vaultCredentials = vaultCredentials;
     this.oauthManager = oauthManager;
     this.journalManager = journalManager;
+    this._secretCache = secretCache;
+  }
+
+  public clearCache(): void {
+    if (this._secretCache !== undefined) {
+      try {
+        const res = this._secretCache.clear();
+        if (res instanceof Promise) {
+          void res.catch(() => {});
+        }
+      } catch {
+        // Fail-open on cache backend errors
+      }
+    }
+    for (const provider of this.vaultProviders.values()) {
+      if (provider instanceof VaultProviderCaching) {
+        void provider.clearCache();
+      }
+    }
   }
 
   public setDocumentWriteInterceptor(interceptor?: (namespace: string) => Result<void>): void {
@@ -75,9 +99,7 @@ export class ConfigurationEntryResolver {
   public getAvailableSecretProviders(): readonly string[] {
     const list = ["aesLocal", "literal"];
     for (const key of this.vaultProviders.keys()) {
-      if (!list.includes(key)) {
-        list.push(key);
-      }
+      if (!list.includes(key)) list.push(key);
     }
     return list;
   }
@@ -131,9 +153,7 @@ export class ConfigurationEntryResolver {
     isJson: boolean,
     providerName: string = "aesLocal"
   ): Result<ConfigurationValue> {
-    if (!this._cipher) {
-      return fail("Cannot encrypt entry: no cipher configured.", "Unavailable");
-    }
+    if (!this._cipher) return fail("Cannot encrypt entry: no cipher configured.", "Unavailable");
     const sealRes = this._cipher.seal(serializedString, namespace, key);
     if (!sealRes.ok) return sealRes;
     return ok({
@@ -161,12 +181,8 @@ export class ConfigurationEntryResolver {
     }
 
     if (providerName === "aesLocal" || providerName === "oauth") {
-      if (!this._cipher) {
-        return fail("Cannot decrypt entry: no cipher configured.", "Unavailable");
-      }
-      if (typeof entry.value !== "string") {
-        return fail("Encrypted entry must carry a string payload.", "Validation");
-      }
+      if (!this._cipher) return fail("Cannot decrypt entry: no cipher configured.", "Unavailable");
+      if (typeof entry.value !== "string") return fail("Encrypted entry must carry a string payload.", "Validation");
 
       const openRes = this._cipher.open(entry.value, namespace, key);
       if (!openRes.ok) return openRes;
@@ -193,9 +209,7 @@ export class ConfigurationEntryResolver {
     }
 
     const vault = this.vaultProviders.get(providerName);
-    if (!vault) {
-      return fail(`Configuration provider '${providerName}' is not registered.`, "Validation");
-    }
+    if (!vault) return fail(`Configuration provider '${providerName}' is not registered.`, "Validation");
 
     const secretName = typeof entry.value === "string" ? entry.value : `${namespace}/${key}`;
     const secretRes = await vault.getSecret(secretName, signal);
@@ -238,11 +252,7 @@ export class ConfigurationEntryResolver {
 
     const pointer = `${namespace}/${key}`;
     return ok({
-      entry: {
-        value: pointer,
-        provider: providerName,
-        ...(isJson ? { json: true } : {})
-      },
+      entry: { value: pointer, provider: providerName, ...(isJson ? { json: true } : {}) },
       vaultWrite: { provider: providerName, secretName: pointer, value: serializedString }
     });
   }
@@ -268,9 +278,7 @@ export class ConfigurationEntryResolver {
       }
     }
 
-    if (!this.journalManager.hasWriteJournal(namespace)) {
-      return ok(undefined);
-    }
+    if (!this.journalManager.hasWriteJournal(namespace)) return ok(undefined);
 
     const doc = this.getDocument(namespace);
     const docPath = this.getDocumentPath(namespace);

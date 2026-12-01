@@ -22,10 +22,12 @@ from nyssa_ai_configuration import (
     CloudKeyVaultRecovery,
     CloudKeyVaultStepEffect,
     ConfigurationPointer,
+    ConfigurationRemoval,
     ConfigurationStepState,
     Result,
     SecretCacheInMemory,
     VaultOptions,
+    VaultSecretMetadata,
     fail,
     ok,
 )
@@ -216,6 +218,18 @@ def test_cloud_key_vault_caching_ttl_eviction_scope_and_fail_open() -> None:
         def remove(self, pointer: ConfigurationPointer) -> Result[bool]:
             backing.pop(pointer.value, None)
             return ok(False)
+
+        def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+            return ok([VaultSecretMetadata(id=k, key=k) for k in backing])
+
+        def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+            if secret_id in backing:
+                backing[new_key] = backing.pop(secret_id)
+            return ok(None)
+
+        def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+            backing.pop(secret_id, None)
+            return ok(ConfigurationRemoval(remote_value_remains=False))
 
         def prepare(self, operation: CloudKeyVaultOperation) -> Result[CloudKeyVaultPreparation]:
             return ok(

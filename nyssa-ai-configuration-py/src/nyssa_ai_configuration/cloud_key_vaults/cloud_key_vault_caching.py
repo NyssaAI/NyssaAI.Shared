@@ -5,7 +5,9 @@
 #     +-- cache_scope
 #     +-- cache_ttl_seconds
 #     +-- clear_cache()
+#     +-- delete_secret_by_id(secret_id)
 #     +-- execute(operation, preparation)
+#     +-- list_secrets()
 #     +-- name
 #     +-- new(inner, cache_ttl_seconds, cache, cache_scope, clock)
 #     +-- prepare(operation)
@@ -13,6 +15,7 @@
 #     +-- reconcile(operation, preparation)
 #     +-- recovery
 #     +-- remove(pointer)
+#     +-- rename_secret(secret_id, new_key)
 #     +-- resolve_ttl_seconds(options)
 #     +-- store_identity
 #     +-- wrap(inner, options, cache, clock)
@@ -41,8 +44,10 @@ from nyssa_ai_configuration.cloud_key_vaults.types import (
     CloudKeyVaultPreparation,
     CloudKeyVaultStepEffect,
     ConfigurationPointer,
+    VaultSecretMetadata,
 )
 from nyssa_ai_configuration.manifest.types import VaultOptions
+from nyssa_ai_configuration.values.types import ConfigurationRemoval
 from nyssa_ai_result import Result, fail, ok
 
 
@@ -184,6 +189,27 @@ class CloudKeyVaultCaching:
         if pointer.value:
             self._evict_pointer(pointer.value)
         return self._inner.remove(pointer)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        """List non-sensitive secret metadata from the inner vault sorted by key."""
+        res = self._inner.list_secrets()
+        if not res.ok:
+            return res
+        return ok(sorted(res.value, key=lambda item: (item.key, item.id)))
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        """Forward rename_secret to inner vault and clear cache on success."""
+        res = self._inner.rename_secret(secret_id, new_key)
+        if res.ok:
+            self.clear_cache()
+        return res
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        """Forward delete_secret_by_id to inner vault and clear cache on success."""
+        res = self._inner.delete_secret_by_id(secret_id)
+        if res.ok:
+            self.clear_cache()
+        return res
 
     def clear_cache(self) -> None:
         """Evict all entries from the underlying SecretCache (fail-open)."""

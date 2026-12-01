@@ -6,13 +6,16 @@
 //     +-- cacheTTLSeconds
 //     +-- clearCache()
 //     +-- deleteSecret(secretName, signal)
+//     +-- deleteSecretById(secretId, signal)
 //     +-- execute(operation, preparation, signal)
 //     +-- getSecret(secretName, signal)
+//     +-- listSecrets(signal)
 //     +-- name
 //     +-- new(inner, cacheTTLSeconds, cache, cacheScope, clock)
 //     +-- prepare(operation, signal)
 //     +-- reconcile(operation, preparation, signal)
 //     +-- recovery
+//     +-- renameSecret(secretId, newKey, signal)
 //     +-- resolveTtlSeconds(options)
 //     +-- setSecret(secretName, secretValue, signal)
 //     +-- storeIdentity
@@ -20,6 +23,7 @@
 
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import type { VaultOptions } from "../manifest/VaultOptions.js";
+import type { ConfigurationRemoval } from "../values/ConfigurationRemoval.js";
 import type { IVaultProvider } from "./IVaultProvider.js";
 import type { CloudKeyVaultRecovery } from "./CloudKeyVaultRecovery.js";
 import type {
@@ -29,6 +33,7 @@ import type {
 } from "./Types.js";
 import type { SecretCache } from "./SecretCache.js";
 import { SecretCacheInMemory } from "./SecretCacheInMemory.js";
+import type { VaultSecretMetadata } from "./VaultSecretMetadata.js";
 import { VaultProviderBitwarden } from "./bitwarden/VaultProviderBitwarden.js";
 
 /**
@@ -157,6 +162,39 @@ export class VaultProviderCaching {
   ): Promise<Result<{ readonly deleted: boolean; readonly retained: boolean }>> {
     await this.evictPointer(secretName);
     return this._inner.deleteSecret(secretName, signal);
+  }
+
+  /** Forwards non-sensitive secret metadata listing to the inner provider in ordinal key order. */
+  public async listSecrets(signal?: AbortSignal): Promise<Result<readonly VaultSecretMetadata[]>> {
+    signal?.throwIfAborted();
+    if (!this._inner.listSecrets) {
+      return fail(`vault: '${this.name}' does not support listing secrets.`, "Validation");
+    }
+    const res = await this._inner.listSecrets(signal);
+    if (!res.ok) return res;
+    return ok([...res.value].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  }
+
+  /** Forwards secret renaming by ID to the inner provider and clears cached entries on success. */
+  public async renameSecret(secretId: string, newKey: string, signal?: AbortSignal): Promise<Result<void>> {
+    signal?.throwIfAborted();
+    if (!this._inner.renameSecret) {
+      return fail(`vault: '${this.name}' does not support renaming secrets by ID.`, "Validation");
+    }
+    const res = await this._inner.renameSecret(secretId, newKey, signal);
+    if (res.ok) await this.clearCache();
+    return res;
+  }
+
+  /** Forwards ID-based secret deletion to the inner provider and clears cached entries on success. */
+  public async deleteSecretById(secretId: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>> {
+    signal?.throwIfAborted();
+    if (!this._inner.deleteSecretById) {
+      return fail(`vault: '${this.name}' does not support deleting secrets by ID.`, "Validation");
+    }
+    const res = await this._inner.deleteSecretById(secretId, signal);
+    if (res.ok) await this.clearCache();
+    return res;
   }
 
   public async clearCache(): Promise<void> {

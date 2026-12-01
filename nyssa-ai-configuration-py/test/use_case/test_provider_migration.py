@@ -1,10 +1,13 @@
 # Responsibility: Exercise F-201 provider migration (move) across plaintext, aesLocal, and cloud key vault providers.
 # Public interface:
 # +-- InMemoryVault
+# |   +-- delete_secret_by_id(secret_id)
+# |   +-- list_secrets()
 # |   +-- name
 # |   +-- new(delete_retains)
 # |   +-- read(pointer)
 # |   +-- remove(pointer)
+# |   +-- rename_secret(secret_id, new_key)
 # |   `-- write(namespace, key, secret)
 # +-- InMemoryVaultFactory
 # |   +-- authorization(options)
@@ -25,10 +28,13 @@ from nyssa_ai_configuration import (
     CloudKeyVaultRecovery,
     ConfigurationClient,
     ConfigurationPointer,
+    ConfigurationRemoval,
     KeyringInMemory,
     OAuthOptions,
     Result,
     VaultOptions,
+    VaultSecretMetadata,
+    fail,
     ok,
 )
 
@@ -62,6 +68,23 @@ class InMemoryVault:
         if not self.delete_retains:
             self.items.pop(pointer.value, None)
         return ok(self.delete_retains)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        """Return metadata-only entries sorted by key."""
+        return ok(sorted([VaultSecretMetadata(id=k, key=k) for k in self.items], key=lambda item: item.key))
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        """Rename secret key in memory."""
+        if secret_id not in self.items:
+            return fail("missing", "NotFound")
+        self.items[new_key] = self.items.pop(secret_id)
+        return ok(None)
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        """Delete secret by identifier."""
+        if not self.delete_retains:
+            self.items.pop(secret_id, None)
+        return ok(ConfigurationRemoval(remote_value_remains=self.delete_retains))
 
 
 class InMemoryVaultFactory:

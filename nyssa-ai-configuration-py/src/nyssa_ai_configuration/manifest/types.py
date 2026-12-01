@@ -25,6 +25,14 @@
 # |   +-- lock_timeout_ms
 # |   +-- name
 # |   `-- shared_namespaces
+# +-- ManifestHealthReport
+# |   +-- application_count
+# |   +-- exists
+# |   +-- is_private_file
+# |   +-- issues
+# |   +-- manifest_path
+# |   +-- shared_namespace_count
+# |   `-- vault_count
 # +-- ManifestNamespaceInfo
 # |   +-- exists_on_disk
 # |   +-- is_shared
@@ -161,6 +169,19 @@ class ManifestSnapshot:
     applications: tuple[ManifestApplicationInfo, ...] = ()
     key_vaults: tuple[ManifestVaultInfo, ...] = ()
     namespace_registry: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestHealthReport:
+    """Non-sensitive health and structural diagnostic summary of a configuration manifest."""
+
+    manifest_path: str
+    exists: bool
+    is_private_file: bool
+    application_count: int = 0
+    vault_count: int = 0
+    shared_namespace_count: int = 0
+    issues: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

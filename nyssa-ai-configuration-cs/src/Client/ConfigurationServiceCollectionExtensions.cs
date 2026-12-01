@@ -150,7 +150,7 @@ public static class ConfigurationServiceCollectionExtensions
             }
 
             // 5. The store.
-            var store = ConfigurationStore.Create(documents, providers, credentials, logger, recovery);
+            var store = ConfigurationStore.Create(documents, providers, credentials, logger, recovery, provider.GetService<ISecretCache>());
             if (store.IsFailure)
                 throw Failed(store.Errors);
 

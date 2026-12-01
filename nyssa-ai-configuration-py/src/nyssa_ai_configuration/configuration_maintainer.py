@@ -1,6 +1,7 @@
 # Responsibility: Define the ConfigurationMaintainer protocol for provider migration and interrupted-operation recovery.
 # Public interface:
 # `-- ConfigurationMaintainer
+#     +-- clear_cache()
 #     +-- move(namespace, key, destination_provider)
 #     `-- recover(handle)
 """Maintenance protocol for migrating configuration providers and recovering interrupted operations."""
@@ -32,4 +33,8 @@ class ConfigurationMaintainer(Protocol):
 
     def recover(self, handle: ConfigurationRecoveryHandle) -> Result[ConfigurationRecoveryOutcome]:
         """Resume and reconcile an interrupted multi-step configuration operation."""
+        ...
+
+    def clear_cache(self) -> None:
+        """Evict all cached entries from the in-memory SecretCache."""
         ...
