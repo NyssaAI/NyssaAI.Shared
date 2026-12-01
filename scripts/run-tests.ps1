@@ -13,6 +13,27 @@ try {
     dotnet build NyssaAI.Shared.slnx --configuration $Configuration --nologo
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    $tsPackages = @(
+        'nyssa-ai-result-ts',
+        'nyssa-ai-logging-ts',
+        'nyssa-ai-configuration-ts',
+        'nyssa-ai-dbgateway-ts'
+    )
+    foreach ($tsPkg in $tsPackages) {
+        Push-Location (Join-Path $repoRoot $tsPkg)
+        try {
+            if (-not (Test-Path "node_modules")) {
+                npm ci
+            }
+            npm run build
+            npm run test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
     $postgresFixture = Start-RepositoryPostgres -ScratchRoot (Join-Path $repoRoot '.temp')
     $env:NYSSAAI_REPOSITORY_POSTGRES = $postgresFixture.ConnectionString
 
@@ -39,27 +60,6 @@ try {
                 $runnerArguments += '-failSkips'
             }
             dotnet "$assemblyName.dll" @runnerArguments
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-        finally {
-            Pop-Location
-        }
-    }
-
-    $tsPackages = @(
-        'nyssa-ai-result-ts',
-        'nyssa-ai-logging-ts',
-        'nyssa-ai-configuration-ts',
-        'nyssa-ai-dbgateway-ts'
-    )
-    foreach ($tsPkg in $tsPackages) {
-        Push-Location (Join-Path $repoRoot $tsPkg)
-        try {
-            if (-not (Test-Path "node_modules")) {
-                npm ci
-            }
-            npm run build
-            npm run test
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         finally {
