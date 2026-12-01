@@ -53,6 +53,7 @@ from nyssa_ai_configuration.cloud_key_vaults.types import (
     CloudKeyVaultStepEffect,
     ConfigurationPointer,
     ConfigurationStepState,
+    VaultSecretMetadata,
 )
 from nyssa_ai_configuration.configuration import Configuration
 from nyssa_ai_configuration.configuration_client import ConfigurationClient
@@ -107,6 +108,7 @@ from nyssa_ai_configuration.manifest.types import (
     BootstrapOptions,
     ConfigurationManifestDocument,
     ManifestApplicationInfo,
+    ManifestHealthReport,
     ManifestNamespaceInfo,
     ManifestSecretEnvelope,
     ManifestSnapshot,
@@ -239,6 +241,7 @@ __all__ = [
     "LoopbackSecretInputProvider",
     "MANIFEST_KEY_ACCOUNT",
     "ManifestApplicationInfo",
+    "ManifestHealthReport",
     "ManifestNamespaceInfo",
     "ManifestSecretEnvelope",
     "ManifestSnapshot",
@@ -263,6 +266,7 @@ __all__ = [
     "SecretReceipt",
     "VaultManifestEntry",
     "VaultOptions",
+    "VaultSecretMetadata",
     "fail",
     "fail_error",
     "get_existing_key",

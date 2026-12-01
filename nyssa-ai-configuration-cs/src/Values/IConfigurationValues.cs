@@ -146,4 +146,7 @@ internal interface IConfigurationValues
 
     /// <summary>Returns the registered secret storage providers (aesLocal and cloud vaults).</summary>
     IReadOnlyList<string> GetAvailableSecretProviders();
+
+    /// <summary>Evicts all cached cloud vault secrets held by this store.</summary>
+    void ClearCache();
 }

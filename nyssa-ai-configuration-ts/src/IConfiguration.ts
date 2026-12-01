@@ -4,6 +4,7 @@
 //     +-- authorize(namespace, key, options, signal)
 //     +-- authorizeProvider(providerName, signal)
 //     +-- captureSecret(namespace, key, options, signal)
+//     +-- clearCache()
 //     +-- get(namespace, key, signal)
 //     +-- getAs(namespace, key, signal)
 //     +-- getNamespace(namespace, signal)
@@ -81,4 +82,5 @@ export interface IConfiguration {
     handle: ConfigurationRecoveryHandle,
     signal?: AbortSignal
   ): Promise<Result<ConfigurationRecoveryOutcome>>;
+  clearCache(): void;
 }

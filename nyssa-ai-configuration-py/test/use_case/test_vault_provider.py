@@ -1,10 +1,13 @@
 # Responsibility: Exercise F-203 cloud key vault pointer storage, multi-provider namespace assembly, OAuth credential wiring, and CircularCredential prevention.
 # Public interface:
 # +-- FakeCloudVault
+# |   +-- delete_secret_by_id(secret_id)
+# |   +-- list_secrets()
 # |   +-- name
 # |   +-- new(token_source)
 # |   +-- read(pointer)
 # |   +-- remove(pointer)
+# |   +-- rename_secret(secret_id, new_key)
 # |   `-- write(namespace, key, secret)
 # +-- FakeCloudVaultFactory
 # |   +-- authorization(options)
@@ -12,7 +15,8 @@
 # |   +-- kind
 # |   `-- new()
 # +-- test_circular_credential_is_blocked_on_both_write_and_read(tmp_path)
-# `-- test_cloud_vault_pointer_storage_and_multi_provider_namespace_assembly(tmp_path)
+# +-- test_cloud_vault_pointer_storage_and_multi_provider_namespace_assembly(tmp_path)
+# `-- test_manifest_vault_without_secrets_skips_manifest_keyring_and_layers_over_programmatic_vaults(tmp_path)
 """Use-case tests for F-203 cloud key vault integration, OAuth token wiring, and circular credential protection."""
 
 import json
@@ -26,11 +30,13 @@ from nyssa_ai_configuration import (
     ConfigurationClient,
     ConfigurationManifestWriter,
     ConfigurationPointer,
+    ConfigurationRemoval,
     KeyringInMemory,
     OAuthOptions,
     ProtectedFileSystem,
     Result,
     VaultOptions,
+    VaultSecretMetadata,
     fail,
     ok,
 )
@@ -85,6 +91,30 @@ class FakeCloudVault:
             return auth
         self.store.pop(pointer.value, None)
         return ok(False)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        """Authenticate and return metadata-only entries sorted by key."""
+        auth = self._authenticate()
+        if not auth.ok:
+            return auth
+        return ok(sorted([VaultSecretMetadata(id=k, key=k) for k in self.store], key=lambda item: item.key))
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        """Authenticate and rename a stored item."""
+        auth = self._authenticate()
+        if not auth.ok:
+            return auth
+        if secret_id in self.store:
+            self.store[new_key] = self.store.pop(secret_id)
+        return ok(None)
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        """Authenticate and remove an item by identifier."""
+        auth = self._authenticate()
+        if not auth.ok:
+            return auth
+        self.store.pop(secret_id, None)
+        return ok(ConfigurationRemoval(remote_value_remains=False))
 
 
 class FakeCloudVaultFactory:

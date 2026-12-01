@@ -60,4 +60,38 @@ public interface ICloudKeyVault
     /// operational failures return failure rather than a retention flag.
     /// </returns>
     ValueTask<Result<ConfigurationRemoval>> RemoveAsync(ConfigurationPointer pointer, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lists non-sensitive metadata for secrets stored in this vault without exposing secret values.
+    /// </summary>
+    /// <param name="cancellationToken">Token used to cancel the listing.</param>
+    /// <returns>Secret metadata ordered by key, or a validation failure when the vault does not support listing.</returns>
+    ValueTask<Result<IReadOnlyList<VaultSecretMetadata>>> ListSecretsAsync(CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(Result<IReadOnlyList<VaultSecretMetadata>>.Failure(Error.FromMessages(
+            "The configured vault does not support listing secrets.",
+            "vault: this ICloudKeyVault implementation does not implement ListSecretsAsync",
+            ErrorCategory.Validation)));
+
+    /// <summary>
+    /// Renames a secret's key in place by its provider-native identifier without reading or altering its secret value.
+    /// </summary>
+    /// <param name="secretId">The provider-native secret identifier.</param>
+    /// <param name="newKey">The replacement secret key name.</param>
+    /// <param name="cancellationToken">Token used to cancel the rename.</param>
+    ValueTask<Result> RenameSecretAsync(string secretId, string newKey, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(Result.Failure(Error.FromMessages(
+            "The configured vault does not support renaming secrets by ID.",
+            "vault: this ICloudKeyVault implementation does not implement RenameSecretAsync",
+            ErrorCategory.Validation)));
+
+    /// <summary>
+    /// Deletes a secret directly by its provider-native identifier (including malformed names that cannot be parsed as pointers).
+    /// </summary>
+    /// <param name="secretId">The provider-native secret identifier.</param>
+    /// <param name="cancellationToken">Token used to cancel the deletion.</param>
+    ValueTask<Result<ConfigurationRemoval>> DeleteSecretByIdAsync(string secretId, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(Result<ConfigurationRemoval>.Failure(Error.FromMessages(
+            "The configured vault does not support deleting secrets by ID.",
+            "vault: this ICloudKeyVault implementation does not implement DeleteSecretByIdAsync",
+            ErrorCategory.Validation)));
 }

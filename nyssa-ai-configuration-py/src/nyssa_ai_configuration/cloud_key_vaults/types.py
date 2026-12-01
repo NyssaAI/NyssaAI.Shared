@@ -18,7 +18,11 @@
 # +-- ConfigurationPointer
 # |   +-- provider
 # |   `-- value
-# `-- ConfigurationStepState
+# +-- ConfigurationStepState
+# `-- VaultSecretMetadata
+#     +-- id
+#     +-- key
+#     `-- project_id
 """Cloud key vault data contracts and step states."""
 
 from dataclasses import dataclass, field
@@ -71,3 +75,12 @@ class CloudKeyVaultStepEffect:
 
     state: ConfigurationStepState
     pointer: ConfigurationPointer | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VaultSecretMetadata:
+    """Non-sensitive metadata describing a secret stored in an external cloud key vault."""
+
+    id: str
+    key: str
+    project_id: str | None = None

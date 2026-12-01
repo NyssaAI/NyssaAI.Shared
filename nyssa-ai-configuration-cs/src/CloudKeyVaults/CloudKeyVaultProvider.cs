@@ -39,6 +39,13 @@ internal sealed class CloudKeyVaultProvider : IConfigurationProvider
     public ICloudKeyVaultRecovery? Recovery => _vault is CloudKeyVaultCaching caching ? caching.Recovery : _vault as ICloudKeyVaultRecovery;
 
     /// <inheritdoc/>
+    public void ClearCache()
+    {
+        if (_vault is CloudKeyVaultCaching caching)
+            caching.ClearCache();
+    }
+
+    /// <inheritdoc/>
     public async ValueTask<Result<string>> ReadAsync(
         ConfigurationValue entry,
         string @namespace,

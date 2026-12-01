@@ -2,6 +2,7 @@
 # Public interface:
 # `-- ConfigurationStore
 #     +-- authorize(namespace, key, options, browser_launcher)
+#     +-- clear_cache()
 #     +-- get(namespace, key)
 #     +-- get_available_secret_providers()
 #     +-- get_entry(namespace, key)
@@ -10,7 +11,7 @@
 #     +-- list_entry_metadata(namespace)
 #     +-- merge_settings(namespace, serialized)
 #     +-- move(namespace, key, destination_provider)
-#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, clock, namespace_files)
+#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, clock, namespace_files, secret_cache)
 #     +-- reauthorize(namespace, key, browser_launcher)
 #     +-- recover(handle)
 #     +-- remove(namespace, key)
@@ -28,6 +29,8 @@ from pathlib import Path
 import time
 
 from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault import CloudKeyVault
+from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_caching import CloudKeyVaultCaching
+from nyssa_ai_configuration.cloud_key_vaults.secret_cache import SecretCache
 from nyssa_ai_configuration.cloud_key_vaults.types import ConfigurationPointer
 from nyssa_ai_configuration.encryption.configuration_cipher import ConfigurationCipher
 from nyssa_ai_configuration.file_security.directory_safety import DirectorySafety
@@ -61,6 +64,7 @@ class ConfigurationStore:
         recovery_protector: ConfigurationRecoveryTokenProtector | None = None,
         clock: Callable[[], float] = time.monotonic,
         namespace_files: Mapping[str, str] | None = None,
+        secret_cache: SecretCache | None = None,
     ) -> None:
         """Initialize store with directory, timeout, cipher, vaults, credentials, OAuth provider, and recovery protector."""
         self._dir = Path(str(configuration_directory)).resolve()
@@ -71,11 +75,23 @@ class ConfigurationStore:
         self._credentials: dict[str, tuple[str, str]] = dict(credentials) if credentials is not None else {}
         self._oauth = oauth_provider or OauthTokenProvider(cipher=cipher, clock=clock)
         self._clock = clock
+        self._secret_cache = secret_cache
         self._write_interceptor: Callable[[str], Result[None]] | None = None
         self._resolving_credentials: set[str] = set()
         self._recovery = ConfigurationRecoveryCoordinator(self._open_document, self._get_vault, self._get_cipher, recovery_protector)
         self._mover = ConfigurationMover(self._open_document, self._read_through, self._check_destination, self._recovery)
         self._namespace_handler = NamespaceDocumentHandler(self._open_document, self._read_through, self._check_destination, self._recovery)
+
+    def clear_cache(self) -> None:
+        """Evict all cached entries from the in-memory SecretCache and wrapped caching vaults."""
+        if self._secret_cache is not None:
+            try:
+                self._secret_cache.clear()
+            except Exception:
+                pass
+        for vault in self._vaults.values():
+            if isinstance(vault, CloudKeyVaultCaching):
+                vault.clear_cache()
 
     def set_document_write_interceptor(self, interceptor: Callable[[str], Result[None]] | None = None) -> None:
         """Register an optional write interceptor used in recovery/OAuth tests to simulate disk write failures."""
@@ -83,11 +99,7 @@ class ConfigurationStore:
 
     def get_available_secret_providers(self) -> list[str]:
         """Return the list of providers available for secret storage (aesLocal, literal, and configured vaults)."""
-        providers = ["aesLocal", "literal"]
-        for vault_name in self._vaults:
-            if vault_name not in providers:
-                providers.append(vault_name)
-        return providers
+        return ["aesLocal", "literal", *(v for v in self._vaults if v not in ("aesLocal", "literal"))]
 
     def resolve_vault_credential(self, vault_name: str) -> Result[str]:
         """Resolve the bearer token configured for vault_name, blocking circular self-reference."""
@@ -101,11 +113,9 @@ class ConfigurationStore:
         try:
             entry_res = self.get_entry(ns, key)
             if not entry_res.ok:
-                return (
-                    fail(f"Authorization required for provider '{vault_name}'; no credential found at '{ns}/{key}'.", "Forbidden")
-                    if entry_res.category == "NotFound"
-                    else entry_res
-                )
+                if entry_res.category == "NotFound":
+                    return fail(f"Authorization required for provider '{vault_name}'; no credential found at '{ns}/{key}'.", "Forbidden")
+                return entry_res
             if entry_res.value.provider == vault_name:
                 return fail(f"Credential '{ns}/{key}' for vault '{vault_name}' cannot be stored inside '{vault_name}' itself.", "Conflict")
             return self.get(ns, key)
@@ -159,10 +169,8 @@ class ConfigurationStore:
                 if existing.provider == "oauth":
                     return fail(f"Key '{namespace}/{key}' is managed by 'oauth'; use authorize() or reauthorize().", "Conflict")
                 if provider is not None and provider != existing.provider:
-                    return fail(
-                        f"Key '{namespace}/{key}' is currently stored in provider '{existing.provider or 'local'}'; use move() to change providers.",
-                        "Conflict",
-                    )
+                    msg = f"Key '{namespace}/{key}' is currently stored in provider '{existing.provider or 'local'}'; use move() to change providers."
+                    return fail(msg, "Conflict")
                 target_provider = existing.provider
             else:
                 target_provider = provider or ""
@@ -310,10 +318,8 @@ class ConfigurationStore:
         if not v_res.ok:
             return v_res
         if self._credentials.get(provider_name) == (namespace, key):
-            return fail(
-                f"Circular credential rejected: '{namespace}/{key}' is the authentication credential for vault '{provider_name}' and cannot be stored inside '{provider_name}'.",
-                "Conflict",
-            )
+            msg = f"Circular credential rejected: '{namespace}/{key}' is the authentication credential for vault '{provider_name}' and cannot be stored inside '{provider_name}'."
+            return fail(msg, "Conflict")
         return ok(None)
 
     def _get_vault(self, provider_name: str) -> Result[CloudKeyVault]:

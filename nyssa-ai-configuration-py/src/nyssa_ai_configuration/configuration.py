@@ -4,6 +4,7 @@
 #     +-- authorize(namespace, key, options, browser_launcher)
 #     +-- authorize_provider(provider_name, browser_launcher)
 #     +-- capture_secret(namespace, key, options)
+#     +-- clear_cache()
 #     +-- get(namespace, key)
 #     +-- get_as(namespace, key, target_type)
 #     +-- get_namespace(namespace, target_type)
@@ -152,4 +153,8 @@ class Configuration(Protocol):
 
     def recover(self, handle: ConfigurationRecoveryHandle) -> Result[ConfigurationRecoveryOutcome]:
         """Resume and reconcile an interrupted multi-step configuration operation."""
+        ...
+
+    def clear_cache(self) -> None:
+        """Evict all cached entries from the in-memory SecretCache."""
         ...

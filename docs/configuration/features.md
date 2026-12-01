@@ -90,11 +90,11 @@ Captures deterministic per-step progress (`ConfigurationOperationProgress`) when
 ### Phase 3 - Built-in Providers, Caching, Secret Capture & Administration
 
 **F-301: Bitwarden Secrets Manager (`bws`) Vault Provider**  
-Provides the built-in `bitwarden` cloud key vault adapter (`CloudKeyVaultBitwarden` / `VaultProviderBitwarden` and `CloudKeyVaultFactoryBitwarden`) backed by the `bws` CLI across `.NET`, `TypeScript/Node.js`, and `Python`, including inline-value `bws secret list` read optimization, sibling secret pre-warming, and `ICloudKeyVaultRecovery` support.  
+Provides the built-in `bitwarden` cloud key vault adapter (`CloudKeyVaultBitwarden` / `VaultProviderBitwarden` and `CloudKeyVaultFactoryBitwarden`) backed by the `bws` CLI across `.NET`, `TypeScript/Node.js`, and `Python`, including inline-value `bws secret list` read optimization, sibling secret pre-warming, metadata-only secret listing (`ListSecretsAsync` returning `VaultSecretMetadata`), and `ICloudKeyVaultRecovery` support.  
 [Feature Guide: Bitwarden Secrets Manager (bws) Vault Provider](features/f-301/feature.md)
 
 **F-302: Configurable Cloud Vault Secret Caching**  
-Wraps cloud key vault adapters with a pluggable caching decorator (`ISecretCache` / `SecretCache`, `SecretCacheInMemory`, and `CloudKeyVaultCaching` / `VaultProviderCaching`) governed by `cacheTTLSeconds` (default 60s), supporting sibling pre-warming and automatic invalidation on write, remove, and two-phase recovery mutations.  
+Wraps cloud key vault adapters with a pluggable caching decorator (`ISecretCache` / `SecretCache`, `SecretCacheInMemory`, and `CloudKeyVaultCaching` / `VaultProviderCaching`) governed by `cacheTTLSeconds` (default 60s), supporting sibling pre-warming, explicit maintainer cache eviction (`ClearCache` / `clearCache` / `clear_cache`), and automatic invalidation on write, remove, and two-phase recovery mutations.  
 [Feature Guide: Configurable Cloud Vault Secret Caching](features/f-302/feature.md)
 
 **F-303: Out-of-Band Secret Capture**  
@@ -102,5 +102,5 @@ Implements `IConfigurationSecretWriter` (`CaptureSecretAsync` / `captureSecret` 
 [Feature Guide: Out-of-Band Secret Capture](features/f-303/feature.md)
 
 **F-304: Manifest Administration & Programmatic Registry Management**  
-Exposes `ConfigurationManifestAdmin` across `.NET`, `TypeScript/Node.js`, and `Python` for atomic, sidecar-locked inspection and administration of `config-manifest.json` (`InspectAsync`, `SetVaultAsync`, `RemoveVaultAsync`, `RegisterNamespaceAsync`, `UnregisterNamespaceAsync`, `EnableSharedNamespaceAsync`, `DisableSharedNamespaceAsync`), returning redacted `ManifestSnapshot` models and encrypting vault bootstrap secrets under the `_manifest` keyring key.  
+Exposes `ConfigurationManifestAdmin` across `.NET`, `TypeScript/Node.js`, and `Python` for atomic, sidecar-locked inspection (`ReadManifest`), manifest health diagnostics (`CheckHealth` / `ManifestHealthReport`), application registration and removal (`SetApplication`, `RemoveApplication`), path-free shared namespace promotion and cleanup (`ShareNamespace`, `UnshareNamespace` alongside low-level `RegisterSharedNamespace` / `AttachSharedNamespace`), root vault management, and metadata-only vault scanning (`ScanVaultAsync`), returning redacted `ManifestSnapshot` models and encrypting vault bootstrap secrets under the `_manifest` keyring key.  
 [Feature Guide: Manifest Administration & Programmatic Registry Management](features/f-304/feature.md)

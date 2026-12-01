@@ -21,12 +21,14 @@ import { ConfigurationRecoveryTokenProtector } from "./recovery/ConfigurationRec
 import { ConfigurationStore } from "./values/ConfigurationStore.js";
 import { ProtectedFileSystem } from "./fileSecurity/ProtectedFileSystem.js";
 import { DirectorySafety } from "./fileSecurity/DirectorySafety.js";
+import { SecretCacheInMemory } from "./vault/SecretCacheInMemory.js";
 import { VaultProviderFactoryBitwarden } from "./vault/bitwarden/VaultProviderFactoryBitwarden.js";
 import { VaultProviderCaching } from "./vault/VaultProviderCaching.js";
 import type { ConfigurationOptions } from "./ConfigurationOptions.js";
 import type { IKeyring } from "./keyring/IKeyring.js";
 import type { IVaultProvider } from "./vault/IVaultProvider.js";
 import type { IVaultProviderFactory } from "./vault/IVaultProviderFactory.js";
+import type { SecretCache } from "./vault/SecretCache.js";
 import type { VaultOptions } from "./manifest/VaultOptions.js";
 import type { VaultManifestEntry } from "./manifest/VaultManifestEntry.js";
 import type { OAuthOptions } from "./oauth/OAuthOptions.js";
@@ -57,9 +59,7 @@ export class ConfigurationBootstrap {
     }
 
     const codeVaultsRes = ManifestVaultUnsealer.collectProgrammaticVaults(resolvedOptions);
-    if (!codeVaultsRes.ok) {
-      return codeVaultsRes;
-    }
+    if (!codeVaultsRes.ok) return codeVaultsRes;
 
     const manifestPath =
       resolvedOptions.configManifest && resolvedOptions.configManifest.trim().length > 0
@@ -131,6 +131,8 @@ export class ConfigurationBootstrap {
     );
     if (!effectiveVaultsRes.ok) return effectiveVaultsRes;
 
+    const sharedSecretCache: SecretCache =
+      resolvedOptions.secretCache ?? new SecretCacheInMemory(resolvedOptions.clock);
     const vaultProviders = new Map<string, IVaultProvider>();
     const vaultCredentials = new Map<string, { readonly namespace: string; readonly key: string }>();
     const vaultAuth = new Map<
@@ -169,9 +171,7 @@ export class ConfigurationBootstrap {
       };
       const vaultName = normalizedVault.name;
       const providerRes = matchingFactory.create(normalizedVault, async (sig) => {
-        if (!storeRef) {
-          return fail("ConfigurationStore is not yet initialized.", "Unavailable");
-        }
+        if (!storeRef) return fail("ConfigurationStore is not yet initialized.", "Unavailable");
         return storeRef.resolveVaultCredential(vaultName, sig);
       });
       if (!providerRes.ok) return providerRes;
@@ -179,7 +179,7 @@ export class ConfigurationBootstrap {
       const wrappedProvider = VaultProviderCaching.wrap(
         providerRes.value,
         normalizedVault,
-        resolvedOptions.secretCache,
+        sharedSecretCache,
         resolvedOptions.clock
       );
       if (!wrappedProvider.ok) return wrappedProvider;
@@ -210,16 +210,12 @@ export class ConfigurationBootstrap {
       browserLauncher: resolvedOptions.browserLauncher,
       clock: resolvedOptions.clock,
       recoveryProtector,
-      namespaceFiles
+      namespaceFiles,
+      secretCache: sharedSecretCache
     });
     storeRef = store;
 
-    return ok({
-      applicationName,
-      configurationDirectory: configDir,
-      store,
-      keyring
-    });
+    return ok({ applicationName, configurationDirectory: configDir, store, keyring });
   }
 
   public static resolveKeyring(configurationDirectory: string, options?: ConfigurationOptions): IKeyring {

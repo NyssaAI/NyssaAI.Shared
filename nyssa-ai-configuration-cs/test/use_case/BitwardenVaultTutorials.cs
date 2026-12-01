@@ -121,14 +121,19 @@ public sealed class BitwardenVaultTutorials
         var resolvedCached = await configuration.GetAsync("payments", "webhookSecret", cancellationToken);
         Assert.Equal(listCallsAfterWrite + 1, listCalls);
 
+        configuration.ClearCache();
+        var resolvedAfterClear = await configuration.GetAsync("payments", "webhookSecret", cancellationToken);
+        Assert.Equal(listCallsAfterWrite + 2, listCalls);
+
         workstation.Clock.Advance(TimeSpan.FromSeconds(CloudKeyVaultCaching.DefaultCacheTTLSeconds + 1));
         var resolvedAfterExpiry = await configuration.GetAsync("payments", "webhookSecret", cancellationToken);
-        Assert.Equal(listCallsAfterWrite + 2, listCalls);
+        Assert.Equal(listCallsAfterWrite + 3, listCalls);
 
         var removal = await configuration.RemoveAsync("payments", "webhookSecret", cancellationToken);
 
         Assert.Equal("whsec_live_bws_987", resolved);
         Assert.Equal("whsec_live_bws_987", resolvedCached);
+        Assert.Equal("whsec_live_bws_987", resolvedAfterClear);
         Assert.Equal("whsec_live_bws_987", resolvedAfterExpiry);
         Assert.False(removal.RemoteValueRemains);
         Assert.Empty(remoteStore);

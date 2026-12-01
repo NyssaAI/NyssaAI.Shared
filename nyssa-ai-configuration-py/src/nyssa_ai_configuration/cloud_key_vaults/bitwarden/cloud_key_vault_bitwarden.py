@@ -5,11 +5,14 @@
 #     +-- DEFAULT_BINARY
 #     +-- ORGANIZATION_ID_ENV
 #     +-- SERVER_URL_ENV
+#     +-- delete_secret_by_id(secret_id)
+#     +-- list_secrets()
 #     +-- name
 #     +-- new(options, token_source, command_runner)
 #     +-- read(pointer)
 #     +-- recovery
 #     +-- remove(pointer)
+#     +-- rename_secret(secret_id, new_key)
 #     +-- set_secret_listed_callback(callback)
 #     `-- write(namespace, key, value)
 """Bitwarden Secrets Manager (bws) implementation of CloudKeyVault."""
@@ -18,18 +21,22 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 import json
-import os
-import subprocess
 
 from nyssa_ai_configuration.cloud_key_vaults.access_token_source import AccessTokenSource
-from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_recovery import (
-    CloudKeyVaultRecovery,
-)
-from nyssa_ai_configuration.cloud_key_vaults.types import ConfigurationPointer
+from nyssa_ai_configuration.cloud_key_vaults.bitwarden.run_bws_command import run_bws_command
+from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_recovery import CloudKeyVaultRecovery
+from nyssa_ai_configuration.cloud_key_vaults.types import ConfigurationPointer, VaultSecretMetadata
 from nyssa_ai_configuration.manifest.types import VaultOptions
+from nyssa_ai_configuration.values.types import ConfigurationRemoval
 from nyssa_ai_result import Result, fail, ok
 
 type _BwsCommandRunner = Callable[[str, Sequence[str], Mapping[str, str]], Result[str]]
+
+
+def _has_control_or_blank(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return True
+    return any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in value)
 
 
 class CloudKeyVaultBitwarden:
@@ -64,7 +71,7 @@ class CloudKeyVaultBitwarden:
             options.secrets.get("accessToken")
         ) or self._read_non_blank(options.secrets.get("machineAccessToken"))
         self._token_source = token_source if self._read_non_blank(options.credential) else None
-        self._runner: _BwsCommandRunner = command_runner or self._default_command_runner
+        self._runner: _BwsCommandRunner = command_runner or run_bws_command
         self._on_secret_listed: Callable[[str, str], None] | None = None
 
     @property
@@ -97,10 +104,7 @@ class CloudKeyVaultBitwarden:
         self._notify_listed_secrets(list_res.value)
         match = self._find_matching_item(list_res.value, pointer.value)
         if match is None:
-            return fail(
-                f"Secret '{pointer.value}' was not found in Bitwarden Secrets Manager vault '{self._name}'.",
-                "NotFound",
-            )
+            return fail(f"Secret '{pointer.value}' was not found in Bitwarden Secrets Manager vault '{self._name}'.", "NotFound")
 
         inline_val = match.get("value")
         if isinstance(inline_val, str):
@@ -108,33 +112,19 @@ class CloudKeyVaultBitwarden:
 
         match_id = match.get("id")
         if not isinstance(match_id, str) or not match_id.strip():
-            return fail(
-                f"Secret '{pointer.value}' was not found in Bitwarden Secrets Manager vault '{self._name}'.",
-                "NotFound",
-            )
+            return fail(f"Secret '{pointer.value}' was not found in Bitwarden Secrets Manager vault '{self._name}'.", "NotFound")
 
-        out_res = self._runner(
-            self._binary_path,
-            ["secret", "get", match_id, "--output", "json"],
-            env_res.value,
-        )
+        out_res = self._runner(self._binary_path, ["secret", "get", match_id, "--output", "json"], env_res.value)
         if not out_res.ok:
             return out_res
 
         try:
             parsed: object = json.loads(out_res.value)
         except (json.JSONDecodeError, ValueError, TypeError) as exc:
-            return fail(
-                f"Vault '{self._name}' returned invalid JSON from bws secret get: {exc}",
-                "Unavailable",
-                exc,
-            )
+            return fail(f"Vault '{self._name}' returned invalid JSON from bws secret get: {exc}", "Unavailable", exc)
 
         if not isinstance(parsed, dict) or not isinstance(parsed.get("value"), str):
-            return fail(
-                f"Vault '{self._name}' returned a secret payload without a string value.",
-                "Unavailable",
-            )
+            return fail(f"Vault '{self._name}' returned a secret payload without a string value.", "Unavailable")
         return ok(parsed["value"])
 
     def write(self, namespace: str, key: str, value: str) -> Result[ConfigurationPointer]:
@@ -187,14 +177,76 @@ class CloudKeyVaultBitwarden:
         if not isinstance(existing_id, str) or not existing_id.strip():
             return ok(False)
 
-        del_res = self._runner(
-            self._binary_path,
-            ["secret", "delete", existing_id],
-            env_res.value,
-        )
+        del_res = self._runner(self._binary_path, ["secret", "delete", existing_id], env_res.value)
         if not del_res.ok:
             return del_res
         return ok(False)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        """List non-sensitive secret metadata in Bitwarden Secrets Manager sorted by key without exposing values."""
+        env_res = self._resolve_environment()
+        if not env_res.ok:
+            return env_res
+        list_res = self._list_secrets(env_res.value)
+        if not list_res.ok:
+            return list_res
+
+        metadata: list[VaultSecretMetadata] = []
+        for item in list_res.value:
+            item_id = item.get("id")
+            raw_key = item.get("key") if isinstance(item.get("key"), str) else item.get("slug")
+            if not isinstance(item_id, str) or not item_id.strip() or not isinstance(raw_key, str) or not raw_key.strip():
+                continue
+            if "projectId" in item or "project_id" in item:
+                raw_proj = item.get("projectId") if "projectId" in item else item.get("project_id")
+                proj_id = raw_proj.strip() if isinstance(raw_proj, str) and raw_proj.strip() else None
+            else:
+                proj_id = self._project_id
+            metadata.append(VaultSecretMetadata(id=item_id.strip(), key=raw_key.strip(), project_id=proj_id))
+        return ok(sorted(metadata, key=lambda entry: (entry.key, entry.id)))
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        """Rename a secret's key in place by its Bitwarden UUID without reading or altering its secret value."""
+        if _has_control_or_blank(secret_id):
+            return fail(
+                f"vault: '{self._name}' secret_id must not be blank or contain control characters",
+                "Validation",
+            )
+        if _has_control_or_blank(new_key):
+            return fail(
+                f"vault: '{self._name}' new_key must not be blank or contain control characters",
+                "Validation",
+            )
+
+        env_res = self._resolve_environment()
+        if not env_res.ok:
+            return env_res
+
+        edited = self._runner(
+            self._binary_path,
+            ["secret", "edit", "--key", new_key.strip(), "--output", "none", secret_id.strip()],
+            env_res.value,
+        )
+        if not edited.ok:
+            return edited
+        return ok(None)
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        """Delete a secret directly by its Bitwarden UUID and report no remote retention."""
+        if _has_control_or_blank(secret_id):
+            return fail(
+                f"vault: '{self._name}' secret_id must not be blank or contain control characters",
+                "Validation",
+            )
+
+        env_res = self._resolve_environment()
+        if not env_res.ok:
+            return env_res
+
+        deleted = self._runner(self._binary_path, ["secret", "delete", secret_id.strip()], env_res.value)
+        if not deleted.ok:
+            return deleted
+        return ok(ConfigurationRemoval(remote_value_remains=False))
 
     def _notify_listed_secrets(self, items: Sequence[Mapping[str, object]]) -> None:
         callback = self._on_secret_listed
@@ -290,42 +342,3 @@ class CloudKeyVaultBitwarden:
             return None
         trimmed = value.strip()
         return trimmed if trimmed else None
-
-    @staticmethod
-    def _default_command_runner(
-        binary_path: str,
-        args: Sequence[str],
-        env: Mapping[str, str],
-    ) -> Result[str]:
-        merged_env = dict(os.environ)
-        merged_env.update(env)
-        try:
-            completed = subprocess.run(
-                [binary_path, *args],
-                env=merged_env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
-        except OSError as exc:
-            return fail(
-                f"Failed to start Bitwarden CLI '{binary_path}': {exc}",
-                "Unavailable",
-                exc,
-            )
-
-        if completed.returncode != 0:
-            detail = completed.stderr.strip() or completed.stdout.strip() or f"exit code {completed.returncode}"
-            lower = detail.lower()
-            category = (
-                "Forbidden"
-                if "401" in detail
-                or "403" in detail
-                or "unauthorized" in lower
-                or "unauthenticated" in lower
-                else "Unavailable"
-            )
-            return fail(f"Bitwarden CLI command failed: {detail}", category)
-
-        return ok(completed.stdout)

@@ -19,6 +19,10 @@ internal sealed record BwsSecretEntry
     [JsonPropertyName("slug")]
     public string? Slug { get; init; }
 
+    /// <summary>Gets the Bitwarden project UUID returned by <c>bws</c>, when present.</summary>
+    [JsonPropertyName("projectId")]
+    public string? ProjectId { get; init; }
+
     /// <summary>Gets the secret value returned by <c>bws secret get</c>.</summary>
     [JsonPropertyName("value")]
     public string? Value { get; init; }

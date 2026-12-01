@@ -6,20 +6,24 @@
 //     +-- ORGANIZATION_ID_ENV
 //     +-- SERVER_URL_ENV
 //     +-- deleteSecret(secretName, signal)
+//     +-- deleteSecretById(secretId, signal)
 //     +-- getSecret(secretName, signal)
+//     +-- listSecrets(signal)
 //     +-- name
 //     +-- new(options, getCredential, commandRunner)
 //     +-- recovery
+//     +-- renameSecret(secretId, newKey, signal)
 //     +-- setSecret(secretName, secretValue, signal)
 //     `-- setSecretListedCallback(callback)
 
-import { execFile } from "node:child_process";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import type { VaultOptions } from "../../manifest/VaultOptions.js";
+import type { ConfigurationRemoval } from "../../values/ConfigurationRemoval.js";
 import type { IVaultProvider } from "../IVaultProvider.js";
 import type { CloudKeyVaultRecovery } from "../CloudKeyVaultRecovery.js";
+import type { VaultSecretMetadata } from "../VaultSecretMetadata.js";
 import type { BwsSecretEntry } from "./Types.js";
-import type { BwsCommandRunner } from "./BwsCommandRunner.js";
+import { defaultBwsCommandRunner, type BwsCommandRunner } from "./BwsCommandRunner.js";
 
 /**
  * VaultProviderBitwarden implements IVaultProvider by invoking the Bitwarden Secrets Manager CLI (`bws`).
@@ -67,7 +71,7 @@ export class VaultProviderBitwarden {
     this._hasCredential =
       VaultProviderBitwarden.readNonBlank(options.credential) !== undefined && getCredential !== undefined;
     this._getCredential = getCredential;
-    this._runner = commandRunner ?? VaultProviderBitwarden.defaultCommandRunner;
+    this._runner = commandRunner ?? defaultBwsCommandRunner;
   }
 
   public setSecretListedCallback(callback: ((secretKey: string, secretValue: string) => void) | undefined): void {
@@ -79,7 +83,7 @@ export class VaultProviderBitwarden {
     const envRes = await this.resolveEnvironment(signal);
     if (!envRes.ok) return envRes;
 
-    const listRes = await this.listSecrets(envRes.value, signal);
+    const listRes = await this.fetchSecretEntries(envRes.value, signal);
     if (!listRes.ok) return listRes;
 
     this.notifyListedSecrets(listRes.value);
@@ -120,7 +124,7 @@ export class VaultProviderBitwarden {
     const envRes = await this.resolveEnvironment(signal);
     if (!envRes.ok) return envRes;
 
-    const listRes = await this.listSecrets(envRes.value, signal);
+    const listRes = await this.fetchSecretEntries(envRes.value, signal);
     if (!listRes.ok) return listRes;
 
     const existing = VaultProviderBitwarden.findMatchingItem(listRes.value, secretName);
@@ -149,7 +153,7 @@ export class VaultProviderBitwarden {
     const envRes = await this.resolveEnvironment(signal);
     if (!envRes.ok) return envRes;
 
-    const listRes = await this.listSecrets(envRes.value, signal);
+    const listRes = await this.fetchSecretEntries(envRes.value, signal);
     if (!listRes.ok) return listRes;
 
     const existing = VaultProviderBitwarden.findMatchingItem(listRes.value, secretName);
@@ -159,6 +163,77 @@ export class VaultProviderBitwarden {
 
     const delRes = await this._runner(this._binaryPath, ["secret", "delete", existing.id], envRes.value, signal);
     return delRes.ok ? ok({ deleted: true, retained: false }) : delRes;
+  }
+
+  /** Lists non-sensitive secret metadata in Bitwarden Secrets Manager sorted by ordinal key without exposing values. */
+  public async listSecrets(signal?: AbortSignal): Promise<Result<readonly VaultSecretMetadata[]>> {
+    signal?.throwIfAborted();
+    const envRes = await this.resolveEnvironment(signal);
+    if (!envRes.ok) return envRes;
+
+    const listRes = await this.fetchSecretEntries(envRes.value, signal);
+    if (!listRes.ok) return listRes;
+
+    const metadata: VaultSecretMetadata[] = [];
+    for (const item of listRes.value) {
+      const rawId = typeof item.id === "string" ? item.id.trim() : "";
+      const rawKeyCandidate = typeof item.key === "string" ? item.key : item.slug;
+      const rawKey = typeof rawKeyCandidate === "string" ? rawKeyCandidate.trim() : "";
+      if (rawId.length === 0 || rawKey.length === 0) continue;
+
+      let projId: string | undefined;
+      if ("projectId" in item || "project_id" in item) {
+        const candidate = "projectId" in item ? item.projectId : item.project_id;
+        projId = typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined;
+      } else {
+        projId = this._projectId;
+      }
+
+      metadata.push({
+        id: rawId,
+        key: rawKey,
+        ...(projId !== undefined ? { projectId: projId } : {})
+      });
+    }
+
+    metadata.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return ok(metadata);
+  }
+
+  /** Renames a secret's key in place by its Bitwarden UUID without reading or altering its secret value. */
+  public async renameSecret(secretId: string, newKey: string, signal?: AbortSignal): Promise<Result<void>> {
+    signal?.throwIfAborted();
+    if (VaultProviderBitwarden.isBlankOrControl(secretId)) {
+      return fail(`vault: '${this.name}' secretId must not be blank or contain control characters`, "Validation");
+    }
+    if (VaultProviderBitwarden.isBlankOrControl(newKey)) {
+      return fail(`vault: '${this.name}' newKey must not be blank or contain control characters`, "Validation");
+    }
+
+    const envRes = await this.resolveEnvironment(signal);
+    if (!envRes.ok) return envRes;
+
+    const edited = await this._runner(
+      this._binaryPath,
+      ["secret", "edit", "--key", newKey.trim(), "--output", "none", secretId.trim()],
+      envRes.value,
+      signal
+    );
+    return edited.ok ? ok(undefined) : edited;
+  }
+
+  /** Deletes a secret directly by its Bitwarden UUID and reports no remote retention. */
+  public async deleteSecretById(secretId: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>> {
+    signal?.throwIfAborted();
+    if (VaultProviderBitwarden.isBlankOrControl(secretId)) {
+      return fail(`vault: '${this.name}' secretId must not be blank or contain control characters`, "Validation");
+    }
+
+    const envRes = await this.resolveEnvironment(signal);
+    if (!envRes.ok) return envRes;
+
+    const deleted = await this._runner(this._binaryPath, ["secret", "delete", secretId.trim()], envRes.value, signal);
+    return deleted.ok ? ok({ remoteValueRemains: false }) : deleted;
   }
 
   private notifyListedSecrets(items: readonly BwsSecretEntry[]): void {
@@ -195,19 +270,13 @@ export class VaultProviderBitwarden {
       );
     }
 
-    const env: Record<string, string> = {
-      [VaultProviderBitwarden.ACCESS_TOKEN_ENV]: token
-    };
-    if (this._organizationId) {
-      env[VaultProviderBitwarden.ORGANIZATION_ID_ENV] = this._organizationId;
-    }
-    if (this._serverUrl) {
-      env[VaultProviderBitwarden.SERVER_URL_ENV] = this._serverUrl;
-    }
+    const env: Record<string, string> = { [VaultProviderBitwarden.ACCESS_TOKEN_ENV]: token };
+    if (this._organizationId) env[VaultProviderBitwarden.ORGANIZATION_ID_ENV] = this._organizationId;
+    if (this._serverUrl) env[VaultProviderBitwarden.SERVER_URL_ENV] = this._serverUrl;
     return ok(env);
   }
 
-  private async listSecrets(
+  private async fetchSecretEntries(
     env: Readonly<Record<string, string>>,
     signal?: AbortSignal
   ): Promise<Result<readonly BwsSecretEntry[]>> {
@@ -234,10 +303,7 @@ export class VaultProviderBitwarden {
     }
   }
 
-  private static findMatchingItem(
-    items: readonly BwsSecretEntry[],
-    secretName: string
-  ): BwsSecretEntry | undefined {
+  private static findMatchingItem(items: readonly BwsSecretEntry[], secretName: string): BwsSecretEntry | undefined {
     const dotName = secretName.replace("/", ".");
     return items.find((item) => {
       const resolvedKey = item.key ?? item.slug ?? "";
@@ -250,47 +316,13 @@ export class VaultProviderBitwarden {
     return trimmed && trimmed.length > 0 ? trimmed : undefined;
   }
 
-  private static defaultCommandRunner(
-    binaryPath: string,
-    args: readonly string[],
-    env: Readonly<Record<string, string>>,
-    signal?: AbortSignal
-  ): Promise<Result<string>> {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) {
-        reject(signal.reason ?? new Error("Operation was aborted."));
-        return;
-      }
-      execFile(
-        binaryPath,
-        [...args],
-        {
-          env: { ...process.env, ...env },
-          encoding: "utf8",
-          ...(signal ? { signal } : {})
-        },
-        (error, stdout, stderr) => {
-          if (signal?.aborted) {
-            reject(signal.reason ?? new Error("Operation was aborted."));
-            return;
-          }
-          if (error) {
-            const detail = stderr?.trim() || error.message;
-            const lower = detail.toLowerCase();
-            const category =
-              detail.includes("401") ||
-              detail.includes("403") ||
-              lower.includes("unauthorized") ||
-              lower.includes("unauthenticated")
-                ? "Forbidden"
-                : "Unavailable";
-            resolve(fail(`vault: Bitwarden CLI command failed: ${detail}`, category));
-            return;
-          }
-          resolve(ok(stdout));
-        }
-      );
-    });
+  private static isBlankOrControl(value: string): boolean {
+    if (!value || value.trim().length === 0) return true;
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+    }
+    return false;
   }
 }
 

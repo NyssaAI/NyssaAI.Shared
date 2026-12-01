@@ -1,7 +1,9 @@
 # Responsibility: Exercise F-204 two-phase recovery coordination, progress receipts, opaque recovery handles, and conflict detection.
 # Public interface:
 # +-- GuardedVault
+# |   +-- delete_secret_by_id(secret_id)
 # |   +-- execute(operation, preparation)
+# |   +-- list_secrets()
 # |   +-- name
 # |   +-- new(store_id)
 # |   +-- prepare(operation)
@@ -9,6 +11,7 @@
 # |   +-- reconcile(operation, preparation)
 # |   +-- recovery
 # |   +-- remove(pointer)
+# |   +-- rename_secret(secret_id, new_key)
 # |   +-- store_identity
 # |   `-- write(namespace, key, secret)
 # +-- GuardedVaultFactory
@@ -34,10 +37,12 @@ from nyssa_ai_configuration import (
     ConfigurationClient,
     ConfigurationPointer,
     ConfigurationRecoveryHandle,
+    ConfigurationRemoval,
     KeyringInMemory,
     OAuthOptions,
     Result,
     VaultOptions,
+    VaultSecretMetadata,
     fail,
     ok,
 )
@@ -118,6 +123,21 @@ class GuardedVault:
         """Remove secret directly when unguarded."""
         self.items.pop(pointer.value, None)
         return ok(False)
+
+    def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+        """Return metadata-only entries sorted by key."""
+        return ok(sorted([VaultSecretMetadata(id=k, key=k) for k in self.items], key=lambda item: item.key))
+
+    def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+        """Rename secret key in memory."""
+        if secret_id in self.items:
+            self.items[new_key] = self.items.pop(secret_id)
+        return ok(None)
+
+    def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+        """Delete secret by identifier."""
+        self.items.pop(secret_id, None)
+        return ok(ConfigurationRemoval(remote_value_remains=False))
 
 
 class GuardedVaultFactory:
@@ -250,6 +270,18 @@ def test_unguarded_vault_reports_manual_reconciliation_when_interrupted(tmp_path
         def remove(self, pointer: ConfigurationPointer) -> Result[bool]:
             self.items.pop(pointer.value, None)
             return ok(False)
+
+        def list_secrets(self) -> Result[list[VaultSecretMetadata]]:
+            return ok(sorted([VaultSecretMetadata(id=k, key=k) for k in self.items], key=lambda item: item.key))
+
+        def rename_secret(self, secret_id: str, new_key: str) -> Result[None]:
+            if secret_id in self.items:
+                self.items[new_key] = self.items.pop(secret_id)
+            return ok(None)
+
+        def delete_secret_by_id(self, secret_id: str) -> Result[ConfigurationRemoval]:
+            self.items.pop(secret_id, None)
+            return ok(ConfigurationRemoval(remote_value_remains=False))
 
     vault = UnguardedVault()
     created = ConfigurationClient.create(
