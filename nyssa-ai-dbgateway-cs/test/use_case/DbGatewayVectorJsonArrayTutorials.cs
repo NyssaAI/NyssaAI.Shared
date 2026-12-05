@@ -18,6 +18,7 @@ public sealed class DbGatewayVectorJsonArrayTutorials
             MigrationStep.Postgres(
                 number: 1,
                 upSql: """
+                    CREATE EXTENSION IF NOT EXISTS vector;
                     CREATE TABLE tutorial_vector_docs (
                         id UUID PRIMARY KEY,
                         embedding vector(3) NOT NULL,
@@ -297,6 +298,11 @@ public sealed class DbGatewayVectorJsonArrayTutorials
         await using var command = connection.CreateCommand();
         command.CommandText = "CREATE EXTENSION IF NOT EXISTS vector; DROP TABLE IF EXISTS tutorial_vector_docs; DROP TABLE IF EXISTS nyssa_dbgateway_migrations;";
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        if (connection is Npgsql.NpgsqlConnection npgsqlConnection)
+        {
+            await npgsqlConnection.ReloadTypesAsync(cancellationToken);
+        }
     }
 
     private static string ToPostgresUri(string connectionString)

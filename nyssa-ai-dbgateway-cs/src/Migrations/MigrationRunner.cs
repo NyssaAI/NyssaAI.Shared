@@ -121,6 +121,10 @@ internal sealed class MigrationRunner : IMigrationRunner
                 else
                 {
                     await transaction!.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    if (applied > 0 && connection is Npgsql.NpgsqlConnection npgsqlConnection)
+                    {
+                        await npgsqlConnection.ReloadTypesAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
                 return new() { FromNumber = current, ToNumber = target, AppliedCount = applied };
