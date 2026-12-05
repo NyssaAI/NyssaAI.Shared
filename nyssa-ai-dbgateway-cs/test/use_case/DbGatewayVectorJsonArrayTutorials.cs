@@ -284,6 +284,16 @@ public sealed class DbGatewayVectorJsonArrayTutorials
     private static async Task ResetVectorSchemaAsync(IDbProvider provider, CancellationToken cancellationToken)
     {
         await using var connection = await provider.OpenConnectionAsync(cancellationToken);
+        await using (var probe = connection.CreateCommand())
+        {
+            probe.CommandText = "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector');";
+            var available = await probe.ExecuteScalarAsync(cancellationToken);
+            if (available is not true)
+            {
+                Assert.Skip("The pgvector extension is not installed on this PostgreSQL server.");
+            }
+        }
+
         await using var command = connection.CreateCommand();
         command.CommandText = "CREATE EXTENSION IF NOT EXISTS vector; DROP TABLE IF EXISTS tutorial_vector_docs; DROP TABLE IF EXISTS nyssa_dbgateway_migrations;";
         await command.ExecuteNonQueryAsync(cancellationToken);

@@ -24,7 +24,7 @@ function Start-RepositoryPostgres {
             try {
                 & $docker.Source run --detach --name $containerName --publish '127.0.0.1::5432' `
                     --env POSTGRES_USER=nyssaai_test --env "POSTGRES_PASSWORD=$password" `
-                    --env POSTGRES_DB=nyssaai_test postgres:17-alpine | Out-Null
+                    --env POSTGRES_DB=nyssaai_test pgvector/pgvector:pg17 | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw 'Could not start the PostgreSQL test container.' }
                 $portMapping = & $docker.Source port $containerName 5432/tcp
                 if ($LASTEXITCODE -ne 0 -or $portMapping -notmatch '^127\.0\.0\.1:(\d+)$') {
