@@ -52,10 +52,11 @@ public sealed partial record MigrationCatalog
                 throw new ArgumentException("Migration steps must be contiguous starting at 1.", nameof(steps));
             if (step.CommandTimeoutSeconds is < 0)
                 throw new ArgumentException("Migration step timeouts cannot be negative.", nameof(steps));
-            if (!MigrationSql.IsTransactional(step.SqliteUpSql) ||
-                !MigrationSql.IsTransactional(step.PostgresUpSql) ||
-                (step.SqliteDownSql is not null && !MigrationSql.IsTransactional(step.SqliteDownSql)) ||
-                (step.PostgresDownSql is not null && !MigrationSql.IsTransactional(step.PostgresDownSql)))
+            if (!MigrationSql.IsTransactional(step.PostgresUpSql) ||
+                (step.PostgresDownSql is not null && !MigrationSql.IsTransactional(step.PostgresDownSql)) ||
+                (!step.IsPostgresOnly &&
+                 (!MigrationSql.IsTransactional(step.SqliteUpSql) ||
+                  (step.SqliteDownSql is not null && !MigrationSql.IsTransactional(step.SqliteDownSql)))))
             {
                 throw new ArgumentException("Migration SQL must contain valid transactional statements.", nameof(steps));
             }

@@ -33,8 +33,14 @@ export class PostgresConnectionAdapter {
       throw signal.reason ?? new Error("Operation aborted.");
     }
     const values = Array.isArray(params) ? params : [];
-    const result = await this.client!.query(sql, values);
-    return result.rowCount ?? 0;
+    const result: unknown = await this.client!.query(sql, values);
+    if (Array.isArray(result)) {
+      return result.reduce<number>((sum, item) => {
+        const count = (item as pg.QueryResult).rowCount;
+        return sum + (typeof count === "number" ? count : 0);
+      }, 0);
+    }
+    return (result as pg.QueryResult).rowCount ?? 0;
   }
 
   public async executeQuery(

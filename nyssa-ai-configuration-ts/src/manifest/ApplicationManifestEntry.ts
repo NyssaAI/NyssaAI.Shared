@@ -4,7 +4,8 @@
 //     +-- configurationDirectory
 //     +-- lockTimeout
 //     +-- lockTimeoutMs
-//     `-- sharedNamespaces
+//     +-- sharedNamespaces
+//     `-- useBroker
 
 /**
  * ApplicationManifestEntry represents one application's section inside the manifest.
@@ -14,4 +15,5 @@ export interface ApplicationManifestEntry {
   readonly lockTimeout?: string | number | undefined;
   readonly lockTimeoutMs?: number | undefined;
   readonly sharedNamespaces?: readonly string[] | undefined;
+  readonly useBroker?: boolean | undefined;
 }

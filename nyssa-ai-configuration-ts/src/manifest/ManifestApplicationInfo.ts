@@ -2,9 +2,11 @@
 // Public interface:
 // `-- ManifestApplicationInfo
 //     +-- configurationDirectory
+//     +-- effectiveUseBroker
 //     +-- lockTimeoutMs
 //     +-- name
-//     `-- sharedNamespaces
+//     +-- sharedNamespaces
+//     `-- useBroker
 
 /**
  * ManifestApplicationInfo describes one application entry in a configuration manifest.
@@ -14,4 +16,6 @@ export interface ManifestApplicationInfo {
   readonly configurationDirectory: string;
   readonly lockTimeoutMs?: number | undefined;
   readonly sharedNamespaces: readonly string[];
+  readonly useBroker?: boolean | undefined;
+  readonly effectiveUseBroker: boolean;
 }

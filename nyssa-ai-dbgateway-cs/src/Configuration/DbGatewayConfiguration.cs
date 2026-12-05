@@ -6,7 +6,7 @@ public sealed record DbGatewayConfiguration
 {
     private string _databaseProvider = string.Empty;
 
-    /// <summary>Gets the provider key, trimmed and normalized using invariant lowercase rules (<c>"sqlite"</c> or <c>"postgresql"</c>).</summary>
+    /// <summary>Gets the provider key, trimmed and normalized using invariant lowercase rules (<c>"pglite"</c>, <c>"postgresql"</c>, or <c>"sqlite"</c>).</summary>
     public required string DatabaseProvider
     {
         get => _databaseProvider;

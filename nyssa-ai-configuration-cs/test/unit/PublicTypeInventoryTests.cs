@@ -17,6 +17,7 @@ public sealed class PublicTypeInventoryTests
             "NyssaAI.Configuration.Client.ConfigurationManifestAdmin",
             "NyssaAI.Configuration.Client.ConfigurationServiceCollectionExtensions",
             "NyssaAI.Configuration.Client.ManifestApplicationInfo",
+            "NyssaAI.Configuration.Client.ManifestBrokerInfo",
             "NyssaAI.Configuration.Client.ManifestHealthReport",
             "NyssaAI.Configuration.Client.ManifestNamespaceInfo",
             "NyssaAI.Configuration.Client.ManifestSnapshot",

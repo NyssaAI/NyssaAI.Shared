@@ -1,7 +1,7 @@
 ---
 id: F-01.02
 group: "01"
-status: planned
+status: completed
 ---
 
 # F-01.02 Bind & Read Vector Embeddings for Similarity Queries

@@ -1,9 +1,11 @@
 // Responsibility: Public options provided when initializing the configuration client.
 // Public interface:
 // `-- ConfigurationOptions
+//     +-- allowLocalManifestDiscovery
 //     +-- applicationName
 //     +-- autoProvisionApplication
 //     +-- browserLauncher
+//     +-- bypassBroker
 //     +-- clock
 //     +-- configDirectory
 //     +-- configManifest
@@ -13,6 +15,7 @@
 //     +-- lockTimeoutMs
 //     +-- manifestKeyring
 //     +-- oauthClient
+//     +-- runtimeRoot
 //     +-- secretCache
 //     +-- systemdCredentialName
 //     `-- vaultFactories
@@ -58,4 +61,10 @@ export interface ConfigurationOptions {
   readonly clock?: (() => number) | undefined;
   /** Lock acquisition timeout in milliseconds (defaults to 10000ms). */
   readonly lockTimeoutMs?: number | undefined;
+  /** Whether to allow discovering local .nyssa-ai manifests in parent directories. */
+  readonly allowLocalManifestDiscovery?: boolean | undefined;
+  /** Whether to bypass broker-based resolution and use local configuration directly. */
+  readonly bypassBroker?: boolean | undefined;
+  /** Custom runtime root directory override. */
+  readonly runtimeRoot?: string | undefined;
 }

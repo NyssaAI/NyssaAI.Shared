@@ -25,4 +25,19 @@ internal interface IEncryption
     /// <param name="cipher">The cipher the provider seals and opens with.</param>
     /// <param name="name">The name entries use to select the provider.</param>
     IConfigurationProvider OpenProvider(IConfigurationCipher cipher, string name = "aesLocal");
+
+    /// <summary>
+    /// Creates the provider that stores secrets sealed in the document itself, resolving
+    /// shared-namespace ciphers separately from the application's private cipher.
+    /// </summary>
+    /// <param name="cipher">The application cipher used for private namespaces and legacy single-app fallback reads.</param>
+    /// <param name="name">The name entries use to select the provider.</param>
+    /// <param name="sharedCipherResolver">
+    /// Optional resolver invoked with <c>(namespace, createIfMissing)</c> to obtain a shared-namespace
+    /// cipher, returning null when the namespace is not shared or no shared key has been provisioned yet.
+    /// </param>
+    IConfigurationProvider OpenProvider(
+        IConfigurationCipher cipher,
+        string name,
+        Func<string, bool, Result<IConfigurationCipher?>>? sharedCipherResolver);
 }

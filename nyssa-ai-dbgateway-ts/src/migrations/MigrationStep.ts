@@ -4,9 +4,11 @@
 //     +-- commandTimeoutSeconds
 //     +-- getDownSql(dialect)
 //     +-- getUpSql(dialect)
+//     +-- isPostgresOnly
 //     +-- new(params)
 //     +-- number
 //     +-- paired(number, sqliteUpSql, postgresUpSql, sqliteDownSql, postgresDownSql, commandTimeoutSeconds)
+//     +-- postgres(number, upSql, downSql, commandTimeoutSeconds)
 //     +-- postgresDownSql
 //     +-- postgresUpSql
 //     +-- sqliteDownSql
@@ -22,6 +24,7 @@ export class MigrationStep {
   public readonly sqliteDownSql: string | undefined;
   public readonly postgresDownSql: string | undefined;
   public readonly commandTimeoutSeconds: number | undefined;
+  public readonly isPostgresOnly: boolean;
 
   public constructor(params: {
     readonly number: number;
@@ -30,6 +33,7 @@ export class MigrationStep {
     readonly sqliteDownSql?: string | undefined;
     readonly postgresDownSql?: string | undefined;
     readonly commandTimeoutSeconds?: number | undefined;
+    readonly isPostgresOnly?: boolean;
   }) {
     this.number = params.number;
     this.sqliteUpSql = params.sqliteUpSql;
@@ -37,6 +41,7 @@ export class MigrationStep {
     this.sqliteDownSql = params.sqliteDownSql;
     this.postgresDownSql = params.postgresDownSql;
     this.commandTimeoutSeconds = params.commandTimeoutSeconds;
+    this.isPostgresOnly = params.isPostgresOnly ?? false;
   }
 
   public static universal(
@@ -73,11 +78,40 @@ export class MigrationStep {
     });
   }
 
+  public static postgres(
+    number: number,
+    upSql: string,
+    downSql?: string,
+    commandTimeoutSeconds?: number
+  ): MigrationStep {
+    return new MigrationStep({
+      number,
+      sqliteUpSql: "",
+      postgresUpSql: upSql,
+      sqliteDownSql: undefined,
+      postgresDownSql: downSql,
+      commandTimeoutSeconds,
+      isPostgresOnly: true
+    });
+  }
+
   public getUpSql(dialect: DbDialect): string {
-    return dialect === "sqlite" ? this.sqliteUpSql : this.postgresUpSql;
+    if (dialect === "sqlite") {
+      if (this.isPostgresOnly) {
+        throw new Error(`Migration step ${this.number} targets PostgreSQL only.`);
+      }
+      return this.sqliteUpSql;
+    }
+    return this.postgresUpSql;
   }
 
   public getDownSql(dialect: DbDialect): string | undefined {
-    return dialect === "sqlite" ? this.sqliteDownSql : this.postgresDownSql;
+    if (dialect === "sqlite") {
+      if (this.isPostgresOnly) {
+        throw new Error(`Migration step ${this.number} targets PostgreSQL only.`);
+      }
+      return this.sqliteDownSql;
+    }
+    return this.postgresDownSql;
   }
 }

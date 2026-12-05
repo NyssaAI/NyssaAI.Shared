@@ -50,6 +50,7 @@ from nyssa_ai_configuration.secret_input.adaptive_secret_input_provider import A
 from nyssa_ai_configuration.secret_input.secret_prompt_request import SecretPromptRequest
 from nyssa_ai_configuration.secret_receipt import SecretReceipt
 from nyssa_ai_configuration.values.configuration_store import ConfigurationStore
+from nyssa_ai_configuration.values.configuration_store_broker_ipc import ConfigurationStoreBrokerIpc
 from nyssa_ai_configuration.values.types import ConfigurationEntryMetadata, ConfigurationRemoval
 from nyssa_ai_result import Result, fail, ok
 
@@ -62,7 +63,7 @@ class ConfigurationClient:
         application_name: str,
         configuration_directory: str,
         lock_timeout_ms: int,
-        store: ConfigurationStore,
+        store: ConfigurationStore | ConfigurationStoreBrokerIpc,
         vault_auth: Mapping[str, tuple[str, str, OAuthOptions | None]] | None = None,
         browser_launcher: BrowserLauncher | None = None,
     ) -> None:
@@ -158,30 +159,15 @@ class ConfigurationClient:
 
     def get_as[T](self, namespace: str, key: str, target_type: Callable[[object], T] | type[T]) -> Result[T]:
         """Read and deserialize a typed DTO or primitive at (namespace, key)."""
-        entry_res = self._store.get_entry(namespace, key)
-        if not entry_res.ok:
-            return entry_res
-        raw_res = self._store.get(namespace, key)
+        raw_res = self._store.get_json_value(namespace, key, encode_string=(target_type is str))
         if not raw_res.ok:
             return raw_res
-        entry = entry_res.value
-        raw_str = raw_res.value
-
-        if target_type is str:
-            if not entry.is_json_value:
-                return ok(raw_str)  # type: ignore[arg-type]
-            try:
-                parsed_str: object = json.loads(raw_str)
-            except Exception as exc:
-                return fail(f"Stored JSON string at '{namespace}/{key}' is invalid: {exc}", "Validation", exc)
-            if not isinstance(parsed_str, str):
-                return fail(f"Stored JSON value at '{namespace}/{key}' is not a string.", "Validation")
-            return ok(parsed_str)  # type: ignore[arg-type]
-
         try:
-            parsed: object = json.loads(raw_str)
+            parsed: object = json.loads(raw_res.value)
         except Exception as exc:
             return fail(f"Stored value at '{namespace}/{key}' is not valid JSON: {exc}", "Validation", exc)
+        if target_type is str and not isinstance(parsed, str):
+            return fail(f"Stored JSON value at '{namespace}/{key}' is not a string.", "Validation")
         return self._convert_to_type(parsed, target_type)
 
     def set_as(self, namespace: str, key: str, value: object, provider: str | None = None) -> Result[None]:
@@ -243,6 +229,8 @@ class ConfigurationClient:
 
     def authorize_provider(self, provider_name: str, browser_launcher: BrowserLauncher | None = None) -> Result[None]:
         """Run interactive OAuth 2.0 PKCE sign-in for a configured cloud key vault's credential."""
+        if isinstance(self._store, ConfigurationStoreBrokerIpc):
+            return self._store.authorize_provider(provider_name, browser_launcher)
         info = self._vault_auth.get(provider_name)
         if info is None or info[2] is None:
             return fail(

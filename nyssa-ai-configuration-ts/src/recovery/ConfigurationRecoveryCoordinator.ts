@@ -237,7 +237,7 @@ export class ConfigurationRecoveryCoordinator {
     signal?.throwIfAborted();
     const step = steps[index]!;
     const req = step.operation;
-    if (step.local) return this.runLocalStep(steps, index);
+    if (step.local) return await this.runLocalStep(steps, index);
 
     const vault = this._resolver.vaultProviders.get(step.provider);
     if (!vault) return fail(`Configuration provider '${step.provider}' is not registered.`, "Validation");
@@ -291,7 +291,7 @@ export class ConfigurationRecoveryCoordinator {
     return ok(undefined);
   }
 
-  private runLocalStep(steps: ConfigurationRecoveryStep[], index: number): Result<void> {
+  private async runLocalStep(steps: ConfigurationRecoveryStep[], index: number): Promise<Result<void>> {
     const step = steps[index]!;
     const req = step.operation;
     if (req.action === "Remove") {
@@ -305,7 +305,7 @@ export class ConfigurationRecoveryCoordinator {
       steps[index] = { ...step, state: "Applied", output: { value: parsedVal } };
       return ok(undefined);
     }
-    const cipherRes = this._resolver.sealLocalValue(rawVal, req.namespace, req.key, step.isJsonValue);
+    const cipherRes = await this._resolver.sealLocalValue(rawVal, req.namespace, req.key, step.isJsonValue);
     if (!cipherRes.ok) {
       steps[index] = { ...step, state: "Failed" };
       return cipherRes;

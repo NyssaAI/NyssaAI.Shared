@@ -1,7 +1,7 @@
 ---
 id: F-04.01
 group: "04"
-status: planned
+status: completed
 ---
 
 # F-04.01 Discover Local Application Manifests & Resolve Broker Policies

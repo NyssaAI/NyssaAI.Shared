@@ -32,7 +32,7 @@ public sealed class BootstrapOptions
     public BootstrapOptions()
     {
         // set the default ConfigManifest full path to ~/.nyssa-ai/{ManifestFileName}
-        ConfigManifest = DefaultConfigManifest;
+        _configManifest = DefaultConfigManifest;
     }
 
     /// <summary>The conventional manifest path beneath one home directory: <c>&lt;home&gt;/.nyssa-ai/config-manifest.json</c>.</summary>
@@ -40,12 +40,75 @@ public sealed class BootstrapOptions
     public static string ManifestPathFor(string homeDirectory) =>
         Path.Combine(homeDirectory, ManifestFolderName, ManifestFileName);
 
+    private string _configManifest = DefaultConfigManifest;
+
+    /// <summary>
+    /// Gets a value indicating whether an explicit configuration manifest path was set.
+    /// </summary>
+    internal bool HasExplicitConfigManifest { get; private set; }
+
     /// <summary>
     /// Gets or sets where the manifest is. The user's own by default; an application that ships
     /// one — a service deployed with its manifest beside it — names that path instead. Same schema
     /// either way. A missing manifest or application section is created at this path on first use.
     /// </summary>
-    public string ConfigManifest { get; set; } = string.Empty;
+    public string ConfigManifest
+    {
+        get => _configManifest;
+        set
+        {
+            _configManifest = value;
+            HasExplicitConfigManifest = true;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether local manifest discovery is allowed.
+    /// </summary>
+    public bool AllowLocalManifestDiscovery { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to bypass the configuration broker.
+    /// </summary>
+    public bool BypassBroker { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets the runtime root directory path, or null when using default.
+    /// </summary>
+    public string? RuntimeRoot { get; set; }
+
+    /// <summary>
+    /// Resolves the effective manifest path for the given bootstrap options.
+    /// </summary>
+    /// <param name="bootstrap">The bootstrap options.</param>
+    /// <param name="isLocalManifest">Receives a value indicating whether a local manifest was resolved.</param>
+    /// <returns>The effective manifest path.</returns>
+    public static string ResolveEffectiveManifestPath(BootstrapOptions bootstrap, out bool isLocalManifest)
+    {
+        ArgumentNullException.ThrowIfNull(bootstrap);
+
+        if (bootstrap.HasExplicitConfigManifest)
+        {
+            isLocalManifest = false;
+            return bootstrap.ConfigManifest;
+        }
+
+        if (bootstrap.AllowLocalManifestDiscovery)
+        {
+            var root = string.IsNullOrWhiteSpace(bootstrap.RuntimeRoot)
+                ? AppContext.BaseDirectory
+                : bootstrap.RuntimeRoot;
+            var localCandidate = Path.GetFullPath(ManifestPathFor(root));
+            if (File.Exists(localCandidate))
+            {
+                isLocalManifest = true;
+                return localCandidate;
+            }
+        }
+
+        isLocalManifest = false;
+        return DefaultConfigManifest;
+    }
 
     /// <summary>
     /// Gets or sets the bounded wait for a document lock. It has to outlast real contention: the

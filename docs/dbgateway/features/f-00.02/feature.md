@@ -1,7 +1,7 @@
 ---
 id: F-00.02
 group: "00"
-status: planned
+status: completed
 ---
 
 # F-00.02 Connect to Local PGLite & Pooled PostgreSQL Providers

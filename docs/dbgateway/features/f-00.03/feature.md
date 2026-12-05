@@ -1,7 +1,7 @@
 ---
 id: F-00.03
 group: "00"
-status: planned
+status: completed
 ---
 
 # F-00.03 Deprecate SQLite Provider While Preserving Existing Workloads

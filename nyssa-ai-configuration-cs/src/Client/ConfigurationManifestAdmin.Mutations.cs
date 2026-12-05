@@ -82,6 +82,64 @@ public static partial class ConfigurationManifestAdmin
     }
 
     /// <summary>
+    /// Sets the global configuration broker policy in the manifest under the sidecar lock.
+    /// </summary>
+    /// <param name="manifestPath">The configuration manifest path; created when absent.</param>
+    /// <param name="isEnabled">Whether the broker is enabled.</param>
+    /// <param name="endpoint">Optional broker endpoint URL.</param>
+    /// <param name="lockTimeout">Optional bounded wait for the manifest lock; defaults to 10 seconds.</param>
+    public static Result SetBrokerPolicy(
+        string manifestPath,
+        bool isEnabled,
+        string? endpoint = null,
+        TimeSpan? lockTimeout = null)
+    {
+        if (string.IsNullOrWhiteSpace(manifestPath))
+            return Result.Failure(ManifestPathBlank);
+
+        if (endpoint is not null && (string.IsNullOrWhiteSpace(endpoint) || endpoint.Any(char.IsControl)))
+            return Result.Failure(BrokerEndpointInvalid);
+
+        if (lockTimeout is { } lt && lt <= TimeSpan.Zero)
+            return Result.Failure(LockTimeoutInvalid);
+
+        return ManifestBrokerWriter.SetBrokerPolicy(
+            Path.GetFullPath(manifestPath),
+            isEnabled,
+            endpoint,
+            lockTimeout);
+    }
+
+    /// <summary>
+    /// Sets the per-application configuration broker override in the manifest under the sidecar lock.
+    /// </summary>
+    /// <param name="manifestPath">The configuration manifest path.</param>
+    /// <param name="applicationName">The application section name.</param>
+    /// <param name="useBroker">Whether to use the broker, or null to clear the override.</param>
+    /// <param name="lockTimeout">Optional bounded wait for the manifest lock; defaults to 10 seconds.</param>
+    public static Result SetApplicationBrokerOverride(
+        string manifestPath,
+        string applicationName,
+        bool? useBroker,
+        TimeSpan? lockTimeout = null)
+    {
+        if (string.IsNullOrWhiteSpace(manifestPath))
+            return Result.Failure(ManifestPathBlank);
+
+        if (!IsValidApplicationName(applicationName))
+            return Result.Failure(ApplicationNameInvalid(applicationName));
+
+        if (lockTimeout is { } lt && lt <= TimeSpan.Zero)
+            return Result.Failure(LockTimeoutInvalid);
+
+        return ManifestBrokerWriter.SetApplicationBrokerOverride(
+            Path.GetFullPath(manifestPath),
+            applicationName,
+            useBroker,
+            lockTimeout);
+    }
+
+    /// <summary>
     /// Removes an application entry from the configuration manifest and prunes unreferenced <c>namespaceRegistry</c> entries without deleting namespace files on disk.
     /// </summary>
     /// <param name="manifestPath">The configuration manifest path.</param>

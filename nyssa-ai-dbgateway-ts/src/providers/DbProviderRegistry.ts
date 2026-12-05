@@ -11,6 +11,7 @@ import type { DbProvider } from "./DbProvider.js";
 import { DbProviderRegistration } from "./DbProviderRegistration.js";
 import { DbProviderSqlite } from "./DbProviderSqlite.js";
 import { DbProviderPostgres } from "./DbProviderPostgres.js";
+import { DbProviderPglite } from "./DbProviderPglite.js";
 
 export class DbProviderRegistry {
   public static registerDatabaseProviders(
@@ -23,7 +24,8 @@ export class DbProviderRegistry {
       new DbProviderRegistration("sqlite", DbProviderSqlite.prepare),
       new DbProviderRegistration("postgresql", DbProviderPostgres.prepare),
       new DbProviderRegistration("postgres", DbProviderPostgres.prepare),
-      new DbProviderRegistration("npgsql", DbProviderPostgres.prepare)
+      new DbProviderRegistration("npgsql", DbProviderPostgres.prepare),
+      new DbProviderRegistration("pglite", DbProviderPglite.prepare)
     ];
 
     const allRegistrations = [...defaultRegistrations, ...(customRegistrations ?? [])];

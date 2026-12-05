@@ -108,7 +108,9 @@ public sealed record AuditInsertReturningIdCommand : IDbCommand<long>
 
     public string GetSql(DbDialect dialect) => dialect switch
     {
+#pragma warning disable CS0618
         DbDialect.Sqlite => "INSERT INTO tutorial_audit (task_id, action) VALUES (@taskId, @action); SELECT last_insert_rowid();",
+#pragma warning restore CS0618
         DbDialect.PostgreSql => "INSERT INTO tutorial_audit (task_id, action) VALUES (@taskId, @action) RETURNING id;",
         _ => throw new NotSupportedException()
     };

@@ -1,7 +1,7 @@
 ---
 id: F-01.03
 group: "01"
-status: planned
+status: completed
 ---
 
 # F-01.03 Bind Structured JSON Documents & Typed Array Parameters

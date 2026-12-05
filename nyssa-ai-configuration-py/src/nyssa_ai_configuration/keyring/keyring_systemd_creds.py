@@ -129,7 +129,7 @@ class KeyringSystemdCreds:
             except OSError:
                 continue
 
-        if self._credential_name is None and not is_manifest:
+        if self._credential_name is None and not is_manifest and not account.startswith("_shared/"):
             excluded = set(_MANIFEST_CREDENTIAL_NAMES) | {f"{sanitized_service}._manifest"}
             try:
                 files = [

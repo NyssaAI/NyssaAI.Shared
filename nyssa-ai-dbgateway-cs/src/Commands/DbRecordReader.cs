@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Data.Common;
 using System.Globalization;
+using System.Text.Json;
 
 namespace NyssaAI.DbGateway.Commands;
 
@@ -146,4 +148,170 @@ internal sealed class DbRecordReader : IDataRecordReader
     }
 
     public byte[]? GetNullableBytes(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetBytes(ordinal);
+
+    public float[] GetVector(int ordinal)
+    {
+        var raw = _reader.GetValue(ordinal);
+        return raw switch
+        {
+            float[] vector => ValidateVector(vector, ordinal),
+            string text => ParsePgVector(text, ordinal),
+            byte[] bytes => ParseLittleEndianVector(bytes, ordinal),
+            _ => throw new InvalidCastException($"Column {ordinal} cannot be coerced to vector.")
+        };
+    }
+
+    public float[]? GetNullableVector(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetVector(ordinal);
+
+    public string[] GetStringArray(int ordinal) =>
+        ReadScalarArray(
+            ordinal,
+            static raw => raw switch
+            {
+                string[] array => array,
+                IReadOnlyList<string> list => [.. list],
+                _ => null
+            },
+            static element => element.ValueKind == JsonValueKind.String
+                ? element.GetString()!
+                : throw new InvalidCastException("JSON array element is not a string."));
+
+    public string[]? GetNullableStringArray(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetStringArray(ordinal);
+
+    public Guid[] GetGuidArray(int ordinal) =>
+        ReadScalarArray(
+            ordinal,
+            static raw => raw switch
+            {
+                Guid[] array => array,
+                IReadOnlyList<Guid> list => [.. list],
+                _ => null
+            },
+            static element => element.ValueKind == JsonValueKind.String && element.TryGetGuid(out var parsed)
+                ? parsed
+                : throw new InvalidCastException("JSON array element is not a GUID."));
+
+    public Guid[]? GetNullableGuidArray(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetGuidArray(ordinal);
+
+    public long[] GetInt64Array(int ordinal) =>
+        ReadScalarArray(
+            ordinal,
+            static raw => raw switch
+            {
+                long[] array => array,
+                int[] ints => Array.ConvertAll(ints, static value => (long)value),
+                IReadOnlyList<long> list => [.. list],
+                _ => null
+            },
+            static element => element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var parsed)
+                ? parsed
+                : throw new InvalidCastException("JSON array element is not a 64-bit integer."));
+
+    public long[]? GetNullableInt64Array(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetInt64Array(ordinal);
+
+    public int[] GetInt32Array(int ordinal) =>
+        ReadScalarArray(
+            ordinal,
+            static raw => raw switch
+            {
+                int[] array => array,
+                long[] longs => Array.ConvertAll(longs, static value => checked((int)value)),
+                IReadOnlyList<int> list => [.. list],
+                _ => null
+            },
+            static element => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var parsed)
+                ? parsed
+                : throw new InvalidCastException("JSON array element is not a 32-bit integer."));
+
+    public int[]? GetNullableInt32Array(int ordinal) => _reader.IsDBNull(ordinal) ? null : GetInt32Array(ordinal);
+
+    private T[] ReadScalarArray<T>(int ordinal, Func<object, T[]?> tryDirect, Func<JsonElement, T> mapJsonElement)
+    {
+        var raw = _reader.GetValue(ordinal);
+        if (tryDirect(raw) is { } direct)
+            return direct;
+        if (raw is string json)
+            return ParseJsonArray(json, ordinal, mapJsonElement);
+        throw new InvalidCastException($"Column {ordinal} cannot be coerced to {typeof(T[]).Name}.");
+    }
+
+    private static float[] ValidateVector(float[] vector, int ordinal)
+    {
+        if (vector.Length == 0)
+            throw new InvalidCastException($"Column {ordinal} vector cannot be empty.");
+        foreach (var value in vector)
+        {
+            if (!float.IsFinite(value))
+                throw new InvalidCastException($"Column {ordinal} vector contains non-finite values.");
+        }
+        return vector;
+    }
+
+    private static float[] ParsePgVector(string text, int ordinal)
+    {
+        var trimmed = text.AsSpan().Trim();
+        if (trimmed.Length < 3 || trimmed[0] != '[' || trimmed[^1] != ']')
+            throw new InvalidCastException($"Column {ordinal} cannot be coerced to vector.");
+
+        var body = trimmed[1..^1].Trim();
+        if (body.IsEmpty)
+            throw new InvalidCastException($"Column {ordinal} cannot be coerced to vector.");
+
+        var count = 1;
+        foreach (var ch in body)
+        {
+            if (ch == ',')
+                count++;
+        }
+
+        var result = new float[count];
+        var index = 0;
+        foreach (var range in body.Split(','))
+        {
+            var token = body[range].Trim();
+            if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !float.IsFinite(parsed))
+                throw new InvalidCastException($"Column {ordinal} cannot be coerced to vector.");
+            result[index++] = parsed;
+        }
+        return result;
+    }
+
+    private static float[] ParseLittleEndianVector(byte[] bytes, int ordinal)
+    {
+        if (bytes.Length == 0 || bytes.Length % sizeof(float) != 0)
+            throw new InvalidCastException($"Column {ordinal} cannot be coerced to vector.");
+
+        var count = bytes.Length / sizeof(float);
+        var result = new float[count];
+        for (var i = 0; i < count; i++)
+        {
+            var value = BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(i * sizeof(float), sizeof(float)));
+            if (!float.IsFinite(value))
+                throw new InvalidCastException($"Column {ordinal} vector contains non-finite values.");
+            result[i] = value;
+        }
+        return result;
+    }
+
+    private static T[] ParseJsonArray<T>(string json, int ordinal, Func<JsonElement, T> mapJsonElement)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidCastException($"Column {ordinal} JSON payload is not an array.");
+
+            var result = new T[document.RootElement.GetArrayLength()];
+            var index = 0;
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                result[index++] = mapJsonElement(element);
+            }
+            return result;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidCastException($"Column {ordinal} contains invalid JSON array data.", exception);
+        }
+    }
 }

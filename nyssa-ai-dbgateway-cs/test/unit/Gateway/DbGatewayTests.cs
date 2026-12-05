@@ -24,7 +24,9 @@ public sealed class DbGatewayTests : IDisposable
 
         await using var provider = services.BuildServiceProvider();
         var gateway = provider.GetRequiredService<IDbGateway>();
+#pragma warning disable CS0618
         Assert.Equal(DbDialect.Sqlite, gateway.Dialect);
+#pragma warning restore CS0618
         Assert.Equal("sqlite", gateway.DatabaseProvider);
 
         await gateway.ExecuteAsync(new CreateTasksTable(), TestContext.Current.CancellationToken);

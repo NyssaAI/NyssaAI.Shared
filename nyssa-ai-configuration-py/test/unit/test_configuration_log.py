@@ -29,12 +29,14 @@ def test_configuration_log_emits_structured_records_to_standard_python_logging()
 
         assert len(records) == 2
         assert records[0].levelno == logging.WARNING
+        assert getattr(records[0], "version", None) == "0.12.0"
         assert getattr(records[0], "operation", None) == "file_lock.acquire"
         assert getattr(records[0], "code", None) == "lock.retry"
         assert getattr(records[0], "dependency", None) == "filesystem"
         assert getattr(records[0], "attempts", None) == 2
 
         assert records[1].levelno == logging.INFO
+        assert getattr(records[1], "version", None) == "0.12.0"
         assert getattr(records[1], "operation", None) == "store.set"
         assert getattr(records[1], "outcome", None) == "success"
         assert getattr(records[1], "elapsed_ms", None) == 3.5

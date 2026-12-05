@@ -39,6 +39,33 @@ describe("Keyring", () => {
     }
   });
 
+  it("keyringProtectedFile_localAccountSuffix_isolatesKeyFiles", async () => {
+    const keyring = new KeyringProtectedFile(tempDir);
+    const keyMaster = Buffer.alloc(32, 0x11);
+    const keyLocalA = Buffer.alloc(32, 0x22);
+    const keyLocalB = Buffer.alloc(32, 0x33);
+    const keySanitized = Buffer.alloc(32, 0x44);
+
+    expect((await keyring.set("nyssa-ai-configuration", "orders", keyMaster)).ok).toBe(true);
+    expect((await keyring.set("nyssa-ai-configuration", "orders@local:0123456789abcdef", keyLocalA)).ok).toBe(true);
+    expect((await keyring.set("nyssa-ai-configuration", "orders@local:fedcba9876543210", keyLocalB)).ok).toBe(true);
+    expect((await keyring.set("nyssa-ai-configuration", "orders@local:../bad", keySanitized)).ok).toBe(true);
+
+    expect(fs.existsSync(path.join(tempDir, KeyringProtectedFile.KEY_FILENAME))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, ".nyssa-local-0123456789abcdef.key"))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, ".nyssa-local-fedcba9876543210.key"))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, ".nyssa-local-.._bad.key"))).toBe(true);
+
+    expect((await keyring.get("nyssa-ai-configuration", "orders")).throwIfError()?.equals(keyMaster)).toBe(true);
+    expect((await keyring.get("nyssa-ai-configuration", "orders@local:0123456789abcdef")).throwIfError()?.equals(keyLocalA)).toBe(true);
+    expect((await keyring.get("nyssa-ai-configuration", "orders@local:fedcba9876543210")).throwIfError()?.equals(keyLocalB)).toBe(true);
+
+    expect((await keyring.delete("nyssa-ai-configuration", "orders@local:0123456789abcdef")).ok).toBe(true);
+    expect((await keyring.get("nyssa-ai-configuration", "orders@local:0123456789abcdef")).throwIfError()).toBeNull();
+    expect((await keyring.get("nyssa-ai-configuration", "orders@local:fedcba9876543210")).throwIfError()?.equals(keyLocalB)).toBe(true);
+    expect((await keyring.get("nyssa-ai-configuration", "orders")).throwIfError()?.equals(keyMaster)).toBe(true);
+  });
+
   it("keyring_getOrCreate_generatesAndRetrievesConsistentKey", async () => {
     const keyring = new InMemoryKeyring();
 

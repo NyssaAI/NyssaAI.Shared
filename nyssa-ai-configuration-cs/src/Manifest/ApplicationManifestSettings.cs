@@ -16,4 +16,10 @@ internal sealed record ApplicationManifestSettings
     /// <summary>Gets the absolute files selected by this application from the namespace registry.</summary>
     public IReadOnlyDictionary<string, string> NamespaceFiles { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>Gets a value indicating whether the application effectively uses the configuration broker.</summary>
+    public bool EffectiveUseBroker { get; init; }
+
+    /// <summary>Gets the broker endpoint URL for this application, or null when omitted.</summary>
+    public string? BrokerEndpoint { get; init; }
 }

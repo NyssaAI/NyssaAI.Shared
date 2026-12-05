@@ -5,6 +5,7 @@
 //     +-- authorizeProvider(providerName, signal)
 //     +-- clearCache()
 //     +-- get(namespace, key, signal)
+//     +-- getAs(namespace, key, signal)
 //     +-- getAvailableSecretProviders()
 //     +-- getNamespace(namespace, signal)
 //     +-- list(namespace, signal)
@@ -17,6 +18,7 @@
 //     +-- remove(namespace, key, signal)
 //     +-- resolveVaultCredential(vaultName, signal)
 //     +-- set(namespace, key, value, encrypted, provider, signal)
+//     +-- setAs(namespace, key, value, encrypted, provider, signal)
 //     +-- setDocumentWriteInterceptor(interceptor)
 //     `-- setNamespace(namespace, value, signal)
 
@@ -37,6 +39,8 @@ import type { ConfigurationRecoveryOutcome } from "../recovery/Types.js";
 import type { ConfigurationRemoval } from "./ConfigurationRemoval.js";
 import type { ConfigurationEntryMetadata } from "./ConfigurationEntryMetadata.js";
 import type { ConfigurationMove } from "./ConfigurationMove.js";
+import type { ConfigurationValuesStore } from "./ConfigurationValuesStore.js";
+import type { SharedCipherResolver } from "./SharedCipherResolver.js";
 import type { IConfigurationCipher } from "../encryption/IConfigurationCipher.js";
 import type { IVaultProvider } from "../vault/IVaultProvider.js";
 import type { SecretCache } from "../vault/SecretCache.js";
@@ -72,6 +76,7 @@ export class ConfigurationStore {
       readonly namespaceFiles?: Readonly<Record<string, string>> | undefined;
       readonly recoveryProtector?: ConfigurationRecoveryTokenProtector | undefined;
       readonly secretCache?: SecretCache | undefined;
+      readonly sharedCipherResolver?: SharedCipherResolver | undefined;
     }
   ) {
     const resolvedDir = path.resolve(configurationDirectory);
@@ -89,7 +94,8 @@ export class ConfigurationStore {
       oauthManager,
       journalManager,
       options?.namespaceFiles,
-      options?.secretCache
+      options?.secretCache,
+      options?.sharedCipherResolver
     );
     this._recoveryCoordinator = new ConfigurationRecoveryCoordinator(this._resolver, options?.recoveryProtector);
     this._namespaceHandler = new NamespaceDocumentHandler(this._resolver, this._recoveryCoordinator);
@@ -128,12 +134,8 @@ export class ConfigurationStore {
   }
 
   public async get(namespace: string, key: string, signal?: AbortSignal): Promise<Result<unknown>> {
-    signal?.throwIfAborted();
-    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
-    if (!validRes.ok) return validRes;
-
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
+    const prep = await this.prepareKeyOperation(namespace, key, signal);
+    if (!prep.ok) return prep;
 
     const readRes = await this._resolver.getDocument(namespace).read(signal);
     if (!readRes.ok) return readRes;
@@ -146,45 +148,41 @@ export class ConfigurationStore {
     return this._resolver.resolveEntryValue(namespace, key, entry, signal);
   }
 
+  public async getAs<T>(namespace: string, key: string, signal?: AbortSignal): Promise<Result<T>> {
+    const res = await this.get(namespace, key, signal);
+    if (!res.ok) return res;
+    if (res.value === null) return fail(`The configuration value at '${namespace}/${key}' deserialized to null.`, "Validation");
+    return ok(res.value as T);
+  }
+
+  public async setAs<T>(
+    namespace: string, key: string, value: T, encrypted?: boolean, provider?: string, signal?: AbortSignal
+  ): Promise<Result<void>> {
+    return this.set(namespace, key, value, encrypted, provider, signal);
+  }
+
   public async set(
     namespace: string, key: string, value: unknown, encrypted?: boolean, provider?: string, signal?: AbortSignal
   ): Promise<Result<void>> {
-    signal?.throwIfAborted();
-    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
-    if (!validRes.ok) return validRes;
+    const prep = await this.prepareKeyOperation(namespace, key, signal);
+    if (!prep.ok) return prep;
 
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
-
-    const doc = this._resolver.getDocument(namespace);
-    return doc.modify(async (current) => {
+    return this._resolver.getDocument(namespace).modify(async (current) => {
       const existing = current[key];
       const existingProvider = this._resolver.normalizeProviderName(existing);
-
       let targetProvider: string;
-      if (provider !== undefined) {
-        targetProvider = this._resolver.canonicalProvider(provider);
-      } else if (encrypted === true) {
-        targetProvider = existingProvider !== "Default" ? existingProvider : "aesLocal";
-      } else if (encrypted === false) {
-        targetProvider = "Default";
-      } else {
-        targetProvider = existingProvider;
-      }
+      if (provider !== undefined) targetProvider = this._resolver.canonicalProvider(provider);
+      else if (encrypted === true) targetProvider = existingProvider !== "Default" ? existingProvider : "aesLocal";
+      else if (encrypted === false) targetProvider = "Default";
+      else targetProvider = existingProvider;
 
       if (existing !== undefined && targetProvider !== existingProvider) {
-        return fail(
-          `configuration: '${namespace}/${key}' is held by '${existingProvider}'; use move to change where it lives, which withdraws the copy it leaves behind`,
-          "Conflict"
-        );
+        return fail(`configuration: '${namespace}/${key}' is held by '${existingProvider}'; use move to change where it lives, which withdraws the copy it leaves behind`, "Conflict");
       }
-
       const circularRes = this._resolver.checkCircularCredential(targetProvider, namespace, key);
       if (!circularRes.ok) return circularRes;
-
       const buildRes = await this._resolver.prepareEntryForProvider(namespace, key, value, targetProvider, signal);
       if (!buildRes.ok) return buildRes;
-
       if (buildRes.value.vaultWrite) {
         const vw = buildRes.value.vaultWrite;
         const vault = this._resolver.vaultProviders.get(vw.provider);
@@ -192,37 +190,24 @@ export class ConfigurationStore {
         const setSecretRes = await vault.setSecret(vw.secretName, vw.value, signal);
         if (!setSecretRes.ok) return setSecretRes;
       }
-
       const interceptRes = this._resolver.invokeWriteInterceptor(namespace);
       if (!interceptRes.ok) return interceptRes;
-
       current[key] = buildRes.value.entry;
       return ok(current);
     }, signal);
   }
 
   public async list(namespace: string, signal?: AbortSignal): Promise<Result<readonly string[]>> {
-    signal?.throwIfAborted();
-    const validNs = ConfigurationDocumentLocalFile.validateSegment(namespace, "namespace");
-    if (!validNs.ok) return validNs;
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
-    const readRes = await this._resolver.getDocument(namespace).read(signal);
+    const readRes = await this.prepareAndReadNamespace(namespace, signal);
     if (!readRes.ok) return readRes;
     return ok(Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   }
 
   public async listEntryMetadata(namespace: string, signal?: AbortSignal): Promise<Result<readonly ConfigurationEntryMetadata[]>> {
-    signal?.throwIfAborted();
-    const validNs = ConfigurationDocumentLocalFile.validateSegment(namespace, "namespace");
-    if (!validNs.ok) return validNs;
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
-    const readRes = await this._resolver.getDocument(namespace).read(signal);
+    const readRes = await this.prepareAndReadNamespace(namespace, signal);
     if (!readRes.ok) return readRes;
-    const keys = Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     return ok(
-      keys.map((key) => {
+      Object.keys(readRes.value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((key) => {
         const entry = readRes.value[key]!;
         const normalized = this._resolver.normalizeProviderName(entry);
         const isLiteral = normalized === "Default" || normalized === "literal";
@@ -232,12 +217,8 @@ export class ConfigurationStore {
   }
 
   public async remove(namespace: string, key: string, signal?: AbortSignal): Promise<Result<ConfigurationRemoval>> {
-    signal?.throwIfAborted();
-    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
-    if (!validRes.ok) return validRes;
-
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
+    const prep = await this.prepareKeyOperation(namespace, key, signal);
+    if (!prep.ok) return prep;
 
     const doc = this._resolver.getDocument(namespace);
     let remoteValueRemains = false;
@@ -288,12 +269,8 @@ export class ConfigurationStore {
   }
 
   public async authorize(namespace: string, key: string, options: OAuthOptions, signal?: AbortSignal): Promise<Result<void>> {
-    signal?.throwIfAborted();
-    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
-    if (!validRes.ok) return validRes;
-
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
+    const prep = await this.prepareKeyOperation(namespace, key, signal);
+    if (!prep.ok) return prep;
 
     return this._resolver.getDocument(namespace).modify(async (current) => {
       const existing = current[key];
@@ -317,12 +294,8 @@ export class ConfigurationStore {
   }
 
   public async reauthorize(namespace: string, key: string, signal?: AbortSignal): Promise<Result<void>> {
-    signal?.throwIfAborted();
-    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
-    if (!validRes.ok) return validRes;
-
-    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
-    if (!replayRes.ok) return replayRes;
+    const prep = await this.prepareKeyOperation(namespace, key, signal);
+    if (!prep.ok) return prep;
 
     const readRes = await this._resolver.getDocument(namespace).read(signal);
     if (!readRes.ok) return readRes;
@@ -339,4 +312,25 @@ export class ConfigurationStore {
   public async recover(handle: ConfigurationRecoveryHandle, signal?: AbortSignal): Promise<Result<ConfigurationRecoveryOutcome>> {
     return this._recoveryCoordinator.recover(handle, signal);
   }
+
+  private async prepareKeyOperation(namespace: string, key: string, signal?: AbortSignal): Promise<Result<void>> {
+    signal?.throwIfAborted();
+    const validRes = this._resolver.validateNamespaceAndKey(namespace, key);
+    return validRes.ok ? this._resolver.replayPendingJournalsIfPresent(namespace, signal) : validRes;
+  }
+
+  private async prepareAndReadNamespace(
+    namespace: string,
+    signal?: AbortSignal
+  ): Promise<Result<Record<string, import("./ConfigurationValue.js").ConfigurationValue>>> {
+    signal?.throwIfAborted();
+    const validNs = ConfigurationDocumentLocalFile.validateSegment(namespace, "namespace");
+    if (!validNs.ok) return validNs;
+    const replayRes = await this._resolver.replayPendingJournalsIfPresent(namespace, signal);
+    if (!replayRes.ok) return replayRes;
+    return this._resolver.getDocument(namespace).read(signal);
+  }
 }
+
+const _typeCheck: ConfigurationValuesStore = null as unknown as ConfigurationStore;
+void _typeCheck;

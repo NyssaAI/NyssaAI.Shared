@@ -92,7 +92,8 @@ describe("Configuration v0.11.0 Parity Unit Tests", () => {
           name: "orders",
           configurationDirectory: expectedDefaultDir,
           lockTimeoutMs: 4500,
-          sharedNamespaces: ["common-smtp"]
+          sharedNamespaces: ["common-smtp"],
+          effectiveUseBroker: false
         }
       ]);
     }
@@ -107,7 +108,8 @@ describe("Configuration v0.11.0 Parity Unit Tests", () => {
         name: "orders",
         configurationDirectory: path.join(path.dirname(manifestPath), "apps/orders-v2"),
         lockTimeoutMs: 8000,
-        sharedNamespaces: ["common-smtp"]
+        sharedNamespaces: ["common-smtp"],
+        effectiveUseBroker: false
       });
     }
   });

@@ -1,16 +1,20 @@
 // Responsibility: Bootstrap helper resolving manifest settings, protected directories, master keys, and external vault providers.
 // Public interface:
 // `-- ConfigurationBootstrap
+//     +-- computeLocalKeyAccount(applicationName, manifestPath)
+//     +-- createClientBackend(options)
 //     +-- createStore(options)
 //     +-- inferApplicationName()
 //     +-- resolveKeyring(configurationDirectory, options)
 //     `-- resolveManifestKeyring(manifestPath, options)
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import { ConfigurationManifestReader } from "./manifest/ConfigurationManifestReader.js";
 import { ConfigurationManifestWriter } from "./manifest/ConfigurationManifestWriter.js";
+import { ManifestVaultBuilder } from "./manifest/ManifestVaultBuilder.js";
 import { ManifestVaultUnsealer } from "./manifest/ManifestVaultUnsealer.js";
 import { KeyringDefault } from "./keyring/KeyringDefault.js";
 import { KeyringOsPlatform } from "./keyring/KeyringOsPlatform.js";
@@ -19,33 +23,45 @@ import { KeyringSystemdCreds } from "./keyring/KeyringSystemdCreds.js";
 import { ConfigurationCipherAesGcm } from "./encryption/ConfigurationCipherAesGcm.js";
 import { ConfigurationRecoveryTokenProtector } from "./recovery/ConfigurationRecoveryTokenProtector.js";
 import { ConfigurationStore } from "./values/ConfigurationStore.js";
+import { ConfigurationStoreBrokerIpc } from "./values/ConfigurationStoreBrokerIpc.js";
+import type { ConfigurationValuesStore } from "./values/ConfigurationValuesStore.js";
+import { SharedNamespaceCipherResolver } from "./values/SharedNamespaceCipherResolver.js";
+import { BrokerIpcTransport } from "./values/BrokerIpcTransport.js";
 import { ProtectedFileSystem } from "./fileSecurity/ProtectedFileSystem.js";
 import { DirectorySafety } from "./fileSecurity/DirectorySafety.js";
 import { SecretCacheInMemory } from "./vault/SecretCacheInMemory.js";
-import { VaultProviderFactoryBitwarden } from "./vault/bitwarden/VaultProviderFactoryBitwarden.js";
-import { VaultProviderCaching } from "./vault/VaultProviderCaching.js";
 import type { ConfigurationOptions } from "./ConfigurationOptions.js";
 import type { IKeyring } from "./keyring/IKeyring.js";
-import type { IVaultProvider } from "./vault/IVaultProvider.js";
-import type { IVaultProviderFactory } from "./vault/IVaultProviderFactory.js";
 import type { SecretCache } from "./vault/SecretCache.js";
-import type { VaultOptions } from "./manifest/VaultOptions.js";
-import type { VaultManifestEntry } from "./manifest/VaultManifestEntry.js";
-import type { OAuthOptions } from "./oauth/OAuthOptions.js";
 
 /**
  * ConfigurationBootstrap resolves manifest sections, verifies directory safety,
  * initializes the AES-256-GCM cipher from the keyring, and wires external vault providers.
  */
 export class ConfigurationBootstrap {
-  public static async createStore(
+  /**
+   * Computes the directory-scoped keyring account name (`<app>@local:<16-hex>`) for Local Application Manifests.
+   */
+  public static computeLocalKeyAccount(applicationName: string, manifestPath: string): string {
+    let manifestDir = path.resolve(path.dirname(manifestPath)).replace(/\\/g, "/").replace(/\/+$/, "");
+    if (process.platform === "win32") {
+      manifestDir = manifestDir.toLowerCase();
+    }
+    const hex16 = crypto.createHash("sha256").update(manifestDir, "utf8").digest("hex").slice(0, 16);
+    return `${applicationName}@local:${hex16}`;
+  }
+
+  /**
+   * Creates either a broker IPC backend or a local encrypted ConfigurationStore according to manifest and broker policy.
+   */
+  public static async createClientBackend(
     options?: ConfigurationOptions
   ): Promise<
     Result<{
       readonly applicationName: string;
       readonly configurationDirectory: string;
-      readonly store: ConfigurationStore;
-      readonly keyring: IKeyring;
+      readonly store: ConfigurationValuesStore;
+      readonly keyring?: IKeyring | undefined;
     }>
   > {
     const resolvedOptions = options ?? {};
@@ -58,26 +74,15 @@ export class ConfigurationBootstrap {
       return fail("applicationName must be specified.", "Validation");
     }
 
-    const codeVaultsRes = ManifestVaultUnsealer.collectProgrammaticVaults(resolvedOptions);
-    if (!codeVaultsRes.ok) return codeVaultsRes;
+    const { manifestPath, isLocalManifest } = ConfigurationManifestReader.resolveEffectiveManifestPath({
+      configManifest: resolvedOptions.configManifest,
+      allowLocalManifestDiscovery: resolvedOptions.allowLocalManifestDiscovery,
+      runtimeRoot: resolvedOptions.runtimeRoot
+    });
 
-    const manifestPath =
-      resolvedOptions.configManifest && resolvedOptions.configManifest.trim().length > 0
-        ? path.resolve(resolvedOptions.configManifest)
-        : ConfigurationManifestReader.defaultManifestPath();
-
-    let configDir: string;
-    let lockTimeoutMs = resolvedOptions.lockTimeoutMs ?? ConfigurationManifestReader.DEFAULT_LOCK_TIMEOUT_MS;
-    let manifestKeyVaults: Readonly<Record<string, VaultManifestEntry>> = {};
-    let namespaceFiles: Readonly<Record<string, string>> = {};
-
-    const readRes = ConfigurationManifestReader.readApplication(manifestPath, applicationName);
-    if (readRes.ok) {
-      configDir = readRes.value.configurationDirectory;
-      lockTimeoutMs = resolvedOptions.lockTimeoutMs ?? readRes.value.lockTimeoutMs;
-      manifestKeyVaults = readRes.value.keyVaults ?? {};
-      namespaceFiles = readRes.value.namespaceFiles ?? {};
-    } else if (readRes.category === "NotFound" && (resolvedOptions.autoProvisionApplication ?? true)) {
+    const bypassBroker = resolvedOptions.bypassBroker ?? false;
+    let readRes = ConfigurationManifestReader.readApplication(manifestPath, applicationName, bypassBroker);
+    if (!readRes.ok && readRes.category === "NotFound" && (resolvedOptions.autoProvisionApplication ?? true)) {
       const defaultDir =
         resolvedOptions.configDirectory && resolvedOptions.configDirectory.trim().length > 0
           ? path.resolve(resolvedOptions.configDirectory)
@@ -87,32 +92,101 @@ export class ConfigurationBootstrap {
         manifestPath,
         applicationName,
         defaultDir,
-        lockTimeoutMs
+        resolvedOptions.lockTimeoutMs
       );
       if (!writeRes.ok) {
         return fail(`Failed to provision manifest section: ${writeRes.error}`, writeRes.category ?? "Forbidden");
       }
-      const afterWrite = ConfigurationManifestReader.readApplication(manifestPath, applicationName);
-      if (!afterWrite.ok) return afterWrite;
-      configDir = afterWrite.value.configurationDirectory;
-      lockTimeoutMs = resolvedOptions.lockTimeoutMs ?? afterWrite.value.lockTimeoutMs;
-      manifestKeyVaults = afterWrite.value.keyVaults ?? {};
-      namespaceFiles = afterWrite.value.namespaceFiles ?? {};
-    } else {
-      return readRes;
+      readRes = ConfigurationManifestReader.readApplication(manifestPath, applicationName, bypassBroker);
     }
+    if (!readRes.ok) return readRes;
+
+    const settings = readRes.value;
+    const lockTimeoutMs = resolvedOptions.lockTimeoutMs ?? settings.lockTimeoutMs;
+
+    if (settings.effectiveUseBroker === true) {
+      const endpoint = BrokerIpcTransport.resolveEndpoint(settings.brokerEndpoint);
+      const brokerStore = new ConfigurationStoreBrokerIpc(applicationName, endpoint, lockTimeoutMs);
+      return ok({
+        applicationName,
+        configurationDirectory: settings.configurationDirectory,
+        store: brokerStore
+      });
+    }
+
+    return this.createLocalStore(
+      resolvedOptions,
+      applicationName,
+      manifestPath,
+      isLocalManifest,
+      settings.configurationDirectory,
+      lockTimeoutMs,
+      settings.keyVaults ?? {},
+      settings.namespaceFiles ?? {}
+    );
+  }
+
+  public static async createStore(
+    options?: ConfigurationOptions
+  ): Promise<
+    Result<{
+      readonly applicationName: string;
+      readonly configurationDirectory: string;
+      readonly store: ConfigurationStore;
+      readonly keyring: IKeyring;
+    }>
+  > {
+    const backendRes = await this.createClientBackend(options);
+    if (!backendRes.ok) return backendRes;
+    if (!(backendRes.value.store instanceof ConfigurationStore) || backendRes.value.keyring === undefined) {
+      return fail(
+        "ConfigurationBootstrap.createStore cannot be used when broker routing is active; use ConfigurationClient.initialize.",
+        "Validation"
+      );
+    }
+    return ok({
+      applicationName: backendRes.value.applicationName,
+      configurationDirectory: backendRes.value.configurationDirectory,
+      store: backendRes.value.store,
+      keyring: backendRes.value.keyring
+    });
+  }
+
+  private static async createLocalStore(
+    resolvedOptions: ConfigurationOptions,
+    applicationName: string,
+    manifestPath: string,
+    isLocalManifest: boolean,
+    configDir: string,
+    lockTimeoutMs: number,
+    manifestKeyVaults: Readonly<Record<string, import("./manifest/VaultManifestEntry.js").VaultManifestEntry>>,
+    namespaceFiles: Readonly<Record<string, string>>
+  ): Promise<
+    Result<{
+      readonly applicationName: string;
+      readonly configurationDirectory: string;
+      readonly store: ConfigurationStore;
+      readonly keyring: IKeyring;
+    }>
+  > {
+    const codeVaultsRes = ManifestVaultUnsealer.collectProgrammaticVaults(resolvedOptions);
+    if (!codeVaultsRes.ok) return codeVaultsRes;
 
     const dirRes = ProtectedFileSystem.createDirectory(configDir);
     if (!dirRes.ok) return dirRes;
     const dirSafe = DirectorySafety.verify(configDir);
     if (!dirSafe.ok) return dirSafe;
 
+    const keyAccount = isLocalManifest
+      ? this.computeLocalKeyAccount(applicationName, manifestPath)
+      : applicationName;
+
     const keyring = this.resolveKeyring(configDir, {
       ...resolvedOptions,
-      applicationName,
+      applicationName: keyAccount,
       configManifest: manifestPath
     });
-    const keyRes = await KeyringDefault.getOrCreateKey(applicationName, keyring);
+    const keyRes = await KeyringDefault.getOrCreateKey(keyAccount, keyring);
     if (!keyRes.ok) return keyRes;
 
     const keyBuf = keyRes.value;
@@ -133,85 +207,35 @@ export class ConfigurationBootstrap {
 
     const sharedSecretCache: SecretCache =
       resolvedOptions.secretCache ?? new SecretCacheInMemory(resolvedOptions.clock);
-    const vaultProviders = new Map<string, IVaultProvider>();
-    const vaultCredentials = new Map<string, { readonly namespace: string; readonly key: string }>();
-    const vaultAuth = new Map<
-      string,
-      { readonly namespace: string; readonly key: string; readonly options?: OAuthOptions | undefined }
-    >();
     let storeRef: ConfigurationStore | undefined;
-
-    for (const effectiveVault of effectiveVaultsRes.value.values()) {
-      if (effectiveVault.credential !== undefined && effectiveVault.credential.trim().length > 0) {
-        const cleanedCred = effectiveVault.credential.startsWith("oauth://")
-          ? effectiveVault.credential.slice("oauth://".length)
-          : effectiveVault.credential;
-        const parts = cleanedCred.split("/");
-        vaultCredentials.set(effectiveVault.name, { namespace: parts[0]!, key: parts[1]! });
-      }
-
-      const factories = resolvedOptions.vaultFactories ?? [];
-      let matchingFactory: IVaultProviderFactory | undefined = factories.find((f) => f.kind === effectiveVault.kind);
-      if (
-        !matchingFactory &&
-        (effectiveVault.kind === VaultProviderFactoryBitwarden.DEFAULT_KIND ||
-          effectiveVault.kind === VaultProviderFactoryBitwarden.SHORT_KIND ||
-          effectiveVault.kind === VaultProviderFactoryBitwarden.LEGACY_KIND)
-      ) {
-        matchingFactory = new VaultProviderFactoryBitwarden(effectiveVault.kind);
-      }
-      if (!matchingFactory) {
-        return fail(`No IVaultProviderFactory registered for vault kind '${effectiveVault.kind}'.`, "Validation");
-      }
-
-      const normalizedVault: VaultOptions = {
-        ...effectiveVault,
-        settings: effectiveVault.settings ?? {},
-        secrets: effectiveVault.secrets ?? {}
-      };
-      const vaultName = normalizedVault.name;
-      const providerRes = matchingFactory.create(normalizedVault, async (sig) => {
+    const builtRes = ManifestVaultBuilder.buildProviders(
+      effectiveVaultsRes.value,
+      resolvedOptions,
+      sharedSecretCache,
+      async (vaultName, sig) => {
         if (!storeRef) return fail("ConfigurationStore is not yet initialized.", "Unavailable");
         return storeRef.resolveVaultCredential(vaultName, sig);
-      });
-      if (!providerRes.ok) return providerRes;
-
-      const wrappedProvider = VaultProviderCaching.wrap(
-        providerRes.value,
-        normalizedVault,
-        sharedSecretCache,
-        resolvedOptions.clock
-      );
-      if (!wrappedProvider.ok) return wrappedProvider;
-
-      vaultProviders.set(vaultName, wrappedProvider.value);
-
-      const credAddress = vaultCredentials.get(vaultName);
-      if (credAddress !== undefined) {
-        let authOpts: OAuthOptions | undefined;
-        if (matchingFactory.authorization) {
-          const authRes = matchingFactory.authorization(normalizedVault);
-          if (!authRes.ok) return authRes;
-          authOpts = authRes.value;
-        }
-        vaultAuth.set(vaultName, {
-          namespace: credAddress.namespace,
-          key: credAddress.key,
-          ...(authOpts !== undefined ? { options: authOpts } : {})
-        });
       }
-    }
+    );
+    if (!builtRes.ok) return builtRes;
+
+    const sharedNamespaces = new Set(Object.keys(namespaceFiles));
+    const sharedCipherResolver =
+      sharedNamespaces.size > 0
+        ? SharedNamespaceCipherResolver.createResolver(sharedNamespaces, keyring)
+        : undefined;
 
     const store = new ConfigurationStore(configDir, lockTimeoutMs, cipherRes.value, {
-      vaultProviders,
-      vaultCredentials,
-      vaultAuth,
+      vaultProviders: builtRes.value.vaultProviders,
+      vaultCredentials: builtRes.value.vaultCredentials,
+      vaultAuth: builtRes.value.vaultAuth,
       oauthClient: resolvedOptions.oauthClient,
       browserLauncher: resolvedOptions.browserLauncher,
       clock: resolvedOptions.clock,
       recoveryProtector,
       namespaceFiles,
-      secretCache: sharedSecretCache
+      secretCache: sharedSecretCache,
+      sharedCipherResolver
     });
     storeRef = store;
 

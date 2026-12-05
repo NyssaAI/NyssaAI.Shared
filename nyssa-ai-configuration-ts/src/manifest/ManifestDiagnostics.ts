@@ -90,9 +90,13 @@ export class ManifestDiagnostics {
     }
 
     const manifest = readRes.value;
+    const globalBrokerEnabled = manifest.broker?.isEnabled ?? false;
     for (const [appName, section] of Object.entries(manifest.applications ?? {})) {
+      const effectiveUseBroker = section.useBroker ?? globalBrokerEnabled;
       if (!section.configurationDirectory || section.configurationDirectory.trim().length === 0) {
-        recordIssue(`manifest: the section for '${appName}' in '${fullPath}' names no configurationDirectory`);
+        if (!effectiveUseBroker) {
+          recordIssue(`manifest: the section for '${appName}' in '${fullPath}' names no configurationDirectory`);
+        }
         continue;
       }
       const resolvedDir = ConfigurationManifestReader.resolveDirectory(fullPath, section.configurationDirectory);

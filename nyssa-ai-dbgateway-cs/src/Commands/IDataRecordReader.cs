@@ -105,4 +105,54 @@ public interface IDataRecordReader
     /// <param name="ordinal">The zero-based column ordinal.</param>
     /// <returns>The byte array, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
     public byte[]? GetNullableBytes(int ordinal);
+
+    /// <summary>Reads a floating-point vector column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The floating-point vector values.</returns>
+    public float[] GetVector(int ordinal);
+
+    /// <summary>Reads a nullable floating-point vector column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The floating-point vector values, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
+    public float[]? GetNullableVector(int ordinal);
+
+    /// <summary>Reads a string array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The string array values.</returns>
+    public string[] GetStringArray(int ordinal);
+
+    /// <summary>Reads a nullable string array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The string array values, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
+    public string[]? GetNullableStringArray(int ordinal);
+
+    /// <summary>Reads a GUID array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The GUID array values.</returns>
+    public Guid[] GetGuidArray(int ordinal);
+
+    /// <summary>Reads a nullable GUID array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The GUID array values, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
+    public Guid[]? GetNullableGuidArray(int ordinal);
+
+    /// <summary>Reads a 64-bit integer array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The 64-bit integer array values.</returns>
+    public long[] GetInt64Array(int ordinal);
+
+    /// <summary>Reads a nullable 64-bit integer array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The 64-bit integer array values, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
+    public long[]? GetNullableInt64Array(int ordinal);
+
+    /// <summary>Reads a 32-bit integer array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The 32-bit integer array values.</returns>
+    public int[] GetInt32Array(int ordinal);
+
+    /// <summary>Reads a nullable 32-bit integer array column.</summary>
+    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <returns>The 32-bit integer array values, or <c>null</c> if the column is <see cref="DBNull"/>.</returns>
+    public int[]? GetNullableInt32Array(int ordinal);
 }

@@ -9,7 +9,7 @@
 //     +-- getDocumentPath(namespace)
 //     +-- invokeWriteInterceptor(namespace)
 //     +-- journalManager
-//     +-- new(configurationDirectory, lockTimeoutMs, cipher, vaultProviders, vaultCredentials, oauthManager, journalManager, namespaceFiles, secretCache)
+//     +-- new(configurationDirectory, lockTimeoutMs, cipher, vaultProviders, vaultCredentials, oauthManager, journalManager, namespaceFiles, secretCache, sharedCipherResolver)
 //     +-- normalizeProviderName(entry)
 //     +-- oauthManager
 //     +-- prepareEntryForProvider(namespace, key, value, providerName, signal)
@@ -25,6 +25,11 @@ import { ok, fail, type Result } from "@nyssa-ai/result";
 import { ConfigurationDocumentLocalFile } from "./ConfigurationDocumentLocalFile.js";
 import { OAuthTokenManager } from "../oauth/OAuthTokenManager.js";
 import { PendingJournalManager } from "../recovery/PendingJournalManager.js";
+import { PendingJournalReplayer } from "../recovery/PendingJournalReplayer.js";
+import {
+  SharedNamespaceCipherResolver
+} from "./SharedNamespaceCipherResolver.js";
+import type { SharedCipherResolver } from "./SharedCipherResolver.js";
 import type { ConfigurationValue } from "./ConfigurationValue.js";
 import type { IConfigurationCipher } from "../encryption/IConfigurationCipher.js";
 import type { IVaultProvider } from "../vault/IVaultProvider.js";
@@ -46,6 +51,7 @@ export class ConfigurationEntryResolver {
   private readonly _cipher?: IConfigurationCipher | undefined;
   private readonly _vaultCredentials: ReadonlyMap<string, { readonly namespace: string; readonly key: string }>;
   private readonly _secretCache?: SecretCache | undefined;
+  private readonly _sharedCipherResolver?: SharedCipherResolver | undefined;
   private _documentWriteInterceptor?: ((namespace: string) => Result<void>) | undefined;
 
   public constructor(
@@ -57,7 +63,8 @@ export class ConfigurationEntryResolver {
     oauthManager: OAuthTokenManager,
     journalManager: PendingJournalManager,
     namespaceFiles: Readonly<Record<string, string>> = {},
-    secretCache?: SecretCache | undefined
+    secretCache?: SecretCache | undefined,
+    sharedCipherResolver?: SharedCipherResolver | undefined
   ) {
     this._configurationDirectory = configurationDirectory;
     this._namespaceFiles = namespaceFiles;
@@ -68,6 +75,7 @@ export class ConfigurationEntryResolver {
     this.oauthManager = oauthManager;
     this.journalManager = journalManager;
     this._secretCache = secretCache;
+    this._sharedCipherResolver = sharedCipherResolver;
   }
 
   public clearCache(): void {
@@ -146,15 +154,25 @@ export class ConfigurationEntryResolver {
     return ok(undefined);
   }
 
-  public sealLocalValue(
+  public async sealLocalValue(
     serializedString: string,
     namespace: string,
     key: string,
     isJson: boolean,
     providerName: string = "aesLocal"
-  ): Result<ConfigurationValue> {
-    if (!this._cipher) return fail("Cannot encrypt entry: no cipher configured.", "Unavailable");
-    const sealRes = this._cipher.seal(serializedString, namespace, key);
+  ): Promise<Result<ConfigurationValue>> {
+    const sealRes =
+      providerName === "oauth"
+        ? this._cipher
+          ? this._cipher.seal(serializedString, namespace, key)
+          : fail("Cannot encrypt entry: no cipher configured.", "Unavailable")
+        : await SharedNamespaceCipherResolver.sealAesLocalValue(
+            this._cipher,
+            this._sharedCipherResolver,
+            serializedString,
+            namespace,
+            key
+          );
     if (!sealRes.ok) return sealRes;
     return ok({
       value: sealRes.value,
@@ -184,7 +202,16 @@ export class ConfigurationEntryResolver {
       if (!this._cipher) return fail("Cannot decrypt entry: no cipher configured.", "Unavailable");
       if (typeof entry.value !== "string") return fail("Encrypted entry must carry a string payload.", "Validation");
 
-      const openRes = this._cipher.open(entry.value, namespace, key);
+      const openRes =
+        providerName === "oauth"
+          ? this._cipher.open(entry.value, namespace, key)
+          : await SharedNamespaceCipherResolver.openAesLocalValue(
+              this._cipher,
+              this._sharedCipherResolver,
+              entry.value,
+              namespace,
+              key
+            );
       if (!openRes.ok) return openRes;
 
       if (providerName === "oauth" || OAuthTokenManager.isOAuthGrantPayload(openRes.value)) {
@@ -241,7 +268,7 @@ export class ConfigurationEntryResolver {
     const serializedString = isJson ? JSON.stringify(value) : (value as string);
 
     if (providerName === "aesLocal" || providerName === "oauth") {
-      const sealed = this.sealLocalValue(serializedString, namespace, key, isJson, providerName);
+      const sealed = await this.sealLocalValue(serializedString, namespace, key, isJson, providerName);
       if (!sealed.ok) return sealed;
       return ok({ entry: sealed.value });
     }
@@ -262,77 +289,16 @@ export class ConfigurationEntryResolver {
     signal?: AbortSignal,
     expectedOperationId?: string
   ): Promise<Result<void>> {
-    signal?.throwIfAborted();
-
-    if (this.journalManager.hasMoveJournal(namespace)) {
-      const moveRead = this.journalManager.readMoveJournal(namespace);
-      if (!moveRead.ok) return moveRead;
-      const moveRecord = moveRead.value;
-      if (moveRecord) {
-        const vault = this.vaultProviders.get(moveRecord.sourceProvider);
-        if (vault) {
-          const delRes = await vault.deleteSecret(moveRecord.sourceSecretName, signal);
-          if (!delRes.ok) return delRes;
-        }
-        this.journalManager.deleteMoveJournal(namespace);
-      }
-    }
-
-    if (!this.journalManager.hasWriteJournal(namespace)) return ok(undefined);
-
-    const doc = this.getDocument(namespace);
-    const docPath = this.getDocumentPath(namespace);
-
-    return doc.modify(async (current) => {
-      const journalRead = this.journalManager.readWriteJournal(namespace);
-      if (!journalRead.ok) return journalRead;
-      const journal = journalRead.value;
-      if (!journal) return ok(current);
-
-      if (expectedOperationId !== undefined && journal.operationId !== expectedOperationId) {
-        return fail(
-          `Pending journal operationId '${journal.operationId}' does not match recovery handle '${expectedOperationId}'.`,
-          "Conflict"
-        );
-      }
-
-      const currentSha256 = PendingJournalManager.computeDocumentSha256(docPath);
-
-      if (currentSha256 === journal.plannedNewSha256) {
-        for (const vw of journal.vaultWrites) {
-          const vault = this.vaultProviders.get(vw.provider);
-          if (!vault) return fail(`Configuration provider '${vw.provider}' is not registered.`, "Validation");
-          const setRes = await vault.setSecret(vw.secretName, vw.value, signal);
-          if (!setRes.ok) return setRes;
-        }
-        this.journalManager.deleteWriteJournal(namespace);
-        return ok(current);
-      }
-
-      if (currentSha256 !== journal.expectedExistingSha256) {
-        return fail(
-          `Configuration in namespace '${namespace}' changed after the interrupted operation started. Recovery stopped to prevent overwriting concurrent changes.`,
-          "Conflict"
-        );
-      }
-
-      if (journal.stage === "vault") {
-        for (const vw of journal.vaultWrites) {
-          signal?.throwIfAborted();
-          const vault = this.vaultProviders.get(vw.provider);
-          if (!vault) return fail(`Configuration provider '${vw.provider}' is not registered.`, "Validation");
-          const setRes = await vault.setSecret(vw.secretName, vw.value, signal);
-          if (!setRes.ok) return setRes;
-        }
-        this.journalManager.updateWriteJournalStage(namespace, "local");
-      }
-
-      const interceptRes = this.invokeWriteInterceptor(namespace);
-      if (!interceptRes.ok) return interceptRes;
-
-      this.journalManager.deleteWriteJournal(namespace);
-      return ok(journal.plannedDocument);
-    }, signal);
+    return PendingJournalReplayer.replayPendingJournalsIfPresent(
+      this.journalManager,
+      this.getDocument(namespace),
+      this.getDocumentPath(namespace),
+      this.vaultProviders,
+      (ns) => this.invokeWriteInterceptor(ns),
+      namespace,
+      signal,
+      expectedOperationId
+    );
   }
 
   private parseJsonValue(namespace: string, key: string, raw: string): Result<unknown> {

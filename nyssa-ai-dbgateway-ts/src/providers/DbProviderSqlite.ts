@@ -20,6 +20,9 @@ import {
   validateDbGatewayConfiguration
 } from "../configuration/DbGatewayConfiguration.js";
 
+/**
+ * @deprecated Use DbProviderPglite or DbProviderPostgres instead.
+ */
 export class DbProviderSqlite {
   public readonly databaseProvider = "sqlite";
   public readonly dialect: DbDialect = "sqlite";

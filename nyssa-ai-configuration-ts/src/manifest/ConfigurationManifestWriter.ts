@@ -62,8 +62,10 @@ export class ConfigurationManifestWriter {
 
       const apps: Record<string, ApplicationManifestEntry> = { ...(manifest.applications ?? {}) };
       const existingSection = apps[applicationName] ?? {};
+      const { useBroker: existingUseBroker, ...restExisting } = existingSection;
       apps[applicationName] = {
-        ...existingSection,
+        ...restExisting,
+        ...(typeof existingUseBroker === "boolean" ? { useBroker: existingUseBroker } : {}),
         configurationDirectory,
         ...(lockTimeoutMs !== undefined
           ? { lockTimeoutMs: Math.round(lockTimeoutMs) }
@@ -79,6 +81,7 @@ export class ConfigurationManifestWriter {
         manifestPath,
         this.prepareForDisk({
           version: manifest.version || ConfigurationManifestReader.SUPPORTED_VERSION,
+          ...(manifest.broker !== undefined ? { broker: manifest.broker } : {}),
           ...(manifest.keyVaults !== undefined ? { keyVaults: manifest.keyVaults } : {}),
           ...(Object.keys(manifest.namespaceRegistry ?? {}).length > 0
             ? { namespaceRegistry: manifest.namespaceRegistry }
@@ -187,6 +190,7 @@ export class ConfigurationManifestWriter {
         manifestPath,
         this.prepareForDisk({
           version: manifest.version || ConfigurationManifestReader.SUPPORTED_VERSION,
+          ...(manifest.broker !== undefined ? { broker: manifest.broker } : {}),
           keyVaults: updatedVaults,
           ...(Object.keys(manifest.namespaceRegistry ?? {}).length > 0
             ? { namespaceRegistry: manifest.namespaceRegistry }
@@ -228,6 +232,7 @@ export class ConfigurationManifestWriter {
         manifestPath,
         this.prepareForDisk({
           version: readRes.value.version || ConfigurationManifestReader.SUPPORTED_VERSION,
+          ...(readRes.value.broker !== undefined ? { broker: readRes.value.broker } : {}),
           keyVaults: updatedVaults,
           ...(Object.keys(readRes.value.namespaceRegistry ?? {}).length > 0
             ? { namespaceRegistry: readRes.value.namespaceRegistry }
@@ -254,13 +259,35 @@ export class ConfigurationManifestWriter {
       };
     }
 
+    const compactBroker =
+      manifest.broker !== undefined &&
+      (manifest.broker.isEnabled === true ||
+        (manifest.broker.endpoint !== undefined && manifest.broker.endpoint !== null))
+        ? {
+            isEnabled: Boolean(manifest.broker.isEnabled),
+            ...(manifest.broker.endpoint !== undefined && manifest.broker.endpoint !== null
+              ? { endpoint: manifest.broker.endpoint }
+              : {})
+          }
+        : undefined;
+
+    const diskApps: Record<string, ApplicationManifestEntry> = {};
+    for (const [appName, appEntry] of Object.entries(manifest.applications ?? {})) {
+      const { useBroker, ...restEntry } = appEntry;
+      diskApps[appName] = {
+        ...restEntry,
+        ...(typeof useBroker === "boolean" ? { useBroker } : {})
+      };
+    }
+
     return {
       version: manifest.version || ConfigurationManifestReader.SUPPORTED_VERSION,
+      ...(compactBroker !== undefined ? { broker: compactBroker } : {}),
       ...(Object.keys(diskVaults).length > 0 ? { keyVaults: diskVaults } : {}),
       ...(Object.keys(manifest.namespaceRegistry ?? {}).length > 0
         ? { namespaceRegistry: manifest.namespaceRegistry }
         : {}),
-      applications: manifest.applications ?? {}
+      applications: diskApps
     };
   }
 }

@@ -14,7 +14,10 @@ internal sealed class DbProviderSqlite : IDbProvider
 
     public string DatabaseProvider => "sqlite";
 
+    /// <inheritdoc />
+#pragma warning disable CS0618
     public DbDialect Dialect => DbDialect.Sqlite;
+#pragma warning restore CS0618
 
     public static Func<IDbProvider> Prepare(DbGatewayConfiguration settings)
     {

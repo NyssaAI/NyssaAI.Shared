@@ -28,6 +28,7 @@ from nyssa_ai_configuration.manifest.configuration_manifest_reader import Config
 from nyssa_ai_configuration.manifest.types import (
     ApplicationManifestEntry,
     ConfigurationManifestDocument,
+    ManifestBrokerInfo,
     ManifestSecretEnvelope,
     VaultManifestEntry,
     VaultOptions,
@@ -93,7 +94,9 @@ class ConfigurationManifestWriter:
             )
             apps_dict[application_name] = updated_section
 
-            serialized = self._serialize_document(existing_doc.key_vaults, apps_dict, namespace_registry)
+            serialized = self._serialize_document(
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
+            )
             write_res = ProtectedFileSystem.create_file(resolved_manifest, serialized)
             if not write_res.ok:
                 return write_res
@@ -166,7 +169,9 @@ class ConfigurationManifestWriter:
             updated_vaults = dict(existing_doc.key_vaults)
             updated_vaults[entry.name] = entry
 
-            serialized = self._serialize_document(updated_vaults, apps_dict, namespace_registry)
+            serialized = self._serialize_document(
+                updated_vaults, apps_dict, namespace_registry, existing_doc.broker
+            )
             write_res = ProtectedFileSystem.create_file(resolved_manifest, serialized)
             if not write_res.ok:
                 return write_res
@@ -218,7 +223,9 @@ class ConfigurationManifestWriter:
 
             updated_vaults = dict(existing_doc.key_vaults)
             updated_vaults.pop(v_name, None)
-            serialized = self._serialize_document(updated_vaults, apps_dict, namespace_registry)
+            serialized = self._serialize_document(
+                updated_vaults, apps_dict, namespace_registry, existing_doc.broker
+            )
             write_res = ProtectedFileSystem.create_file(resolved_manifest, serialized)
             if not write_res.ok:
                 return write_res
@@ -286,8 +293,14 @@ class ConfigurationManifestWriter:
         key_vaults: Mapping[str, VaultManifestEntry],
         applications: Mapping[str, object],
         namespace_registry: Mapping[str, object],
+        broker: ManifestBrokerInfo | None = None,
     ) -> str:
         doc: dict[str, object] = {"version": _SUPPORTED_VERSION}
+        if broker is not None and (broker.is_enabled or broker.endpoint is not None):
+            broker_obj: dict[str, object] = {"isEnabled": broker.is_enabled}
+            if broker.endpoint is not None:
+                broker_obj["endpoint"] = broker.endpoint
+            doc["broker"] = broker_obj
         if key_vaults:
             doc["keyVaults"] = {
                 name: ConfigurationManifestWriter._serialize_vault_entry(entry)

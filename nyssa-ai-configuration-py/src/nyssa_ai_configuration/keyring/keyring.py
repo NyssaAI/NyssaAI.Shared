@@ -7,7 +7,7 @@
 # +-- MANIFEST_KEY_ACCOUNT
 # +-- get_existing_key(account_name, keyring)
 # +-- get_or_create_key(application_name, keyring)
-# +-- resolve_keyring(configuration_directory, options, keyring, manifest_directory)
+# +-- resolve_keyring(configuration_directory, options, keyring, manifest_directory, key_account)
 # `-- resolve_manifest_keyring(manifest_path, keyring)
 """Keyring protocol and master key resolution."""
 
@@ -72,6 +72,7 @@ def resolve_keyring(
     options: BootstrapOptions | None = None,
     keyring: Keyring | None = None,
     manifest_directory: str | Path | None = None,
+    key_account: str | None = None,
 ) -> Keyring:
     """Resolve the active keyring strategy when no explicit keyring is provided."""
     if keyring is not None:
@@ -106,7 +107,9 @@ def resolve_keyring(
         if options is not None and options.application_name and options.application_name.strip()
         else (config_dir.name if os.environ.get("NYSSA_SYSTEMD_CREDS_DIR", "").strip() else "")
     )
-    if account_candidate and _linux_cred_exists(account_candidate):
+    if (account_candidate and _linux_cred_exists(account_candidate)) or (
+        key_account is not None and key_account.strip() and _linux_cred_exists(key_account)
+    ):
         return KeyringDefault()
 
     if _use_protected_file_fallback():

@@ -59,12 +59,18 @@ export class MigrationCatalog {
       if (step.commandTimeoutSeconds !== undefined && step.commandTimeoutSeconds < 0) {
         throw new RangeError("Migration step timeouts cannot be negative.");
       }
-      if (
-        !MigrationSql.isTransactional(step.sqliteUpSql) ||
+      const invalidPostgres =
         !MigrationSql.isTransactional(step.postgresUpSql) ||
-        (step.sqliteDownSql && !MigrationSql.isTransactional(step.sqliteDownSql)) ||
-        (step.postgresDownSql && !MigrationSql.isTransactional(step.postgresDownSql))
-      ) {
+        (step.postgresDownSql !== undefined &&
+          step.postgresDownSql !== null &&
+          !MigrationSql.isTransactional(step.postgresDownSql));
+      const invalidSqlite =
+        !step.isPostgresOnly &&
+        (!MigrationSql.isTransactional(step.sqliteUpSql) ||
+          (step.sqliteDownSql !== undefined &&
+            step.sqliteDownSql !== null &&
+            !MigrationSql.isTransactional(step.sqliteDownSql)));
+      if (invalidPostgres || invalidSqlite) {
         throw new Error("Migration SQL must contain valid transactional statements.");
       }
     }

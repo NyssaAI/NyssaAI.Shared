@@ -116,8 +116,18 @@ export class KeyringProtectedFile {
   }
 
   private resolveKeyFilePath(account: string): string {
-    if (account.trim() === KeyringDefault.MANIFEST_ACCOUNT) {
+    const trimmed = account.trim();
+    if (trimmed === KeyringDefault.MANIFEST_ACCOUNT) {
       return path.join(this._manifestDirectory, KeyringProtectedFile.MANIFEST_KEY_FILENAME);
+    }
+    if (trimmed.startsWith("_shared/")) {
+      const safeNs = trimmed.slice("_shared/".length).replace(/[^A-Za-z0-9._-]/g, "_");
+      return path.join(this._manifestDirectory, `.nyssa-shared-${safeNs}.key`);
+    }
+    const localIdx = trimmed.indexOf("@local:");
+    if (localIdx !== -1) {
+      const safeSuffix = trimmed.slice(localIdx + "@local:".length).replace(/[^A-Za-z0-9._-]/g, "_");
+      return path.join(this._configurationDirectory, `.nyssa-local-${safeSuffix}.key`);
     }
     return path.join(this._configurationDirectory, KeyringProtectedFile.KEY_FILENAME);
   }

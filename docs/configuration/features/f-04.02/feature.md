@@ -1,7 +1,7 @@
 ---
 id: F-04.02
 group: "04"
-status: planned
+status: completed
 ---
 
 # F-04.02 Route Configuration Operations Through Local Broker Service

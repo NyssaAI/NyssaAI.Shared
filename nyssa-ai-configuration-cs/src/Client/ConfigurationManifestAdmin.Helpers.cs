@@ -65,6 +65,16 @@ public static partial class ConfigurationManifestAdmin
         "manifest: configurationDirectory must not contain control characters",
         ErrorCategory.Validation);
 
+    private static Error BrokerEndpointInvalid { get; } = Error.FromMessages(
+        "The broker endpoint is not valid.",
+        "manifest: broker endpoint must be non-blank and must not contain control characters",
+        ErrorCategory.Validation);
+
+    private static Error LockTimeoutInvalid { get; } = Error.FromMessages(
+        "The lock timeout must be positive.",
+        "manifest: lockTimeout must be greater than zero",
+        ErrorCategory.Validation);
+
     private static Error InvalidNamespace(string @namespace) => Error.FromMessages(
         $"Invalid shared namespace name '{@namespace}'.",
         $"manifest: '{@namespace}' is not a valid namespace identifier",

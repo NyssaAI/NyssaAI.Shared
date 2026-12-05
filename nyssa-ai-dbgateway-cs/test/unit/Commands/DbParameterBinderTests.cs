@@ -12,7 +12,9 @@ public sealed class DbParameterBinderTests
     public void Add_SqliteDialect_CoercesGuidBoolAndDateTimeOffsetToSqliteStorageTypes()
     {
         using var command = new SqliteCommand();
+#pragma warning disable CS0618
         var binder = new DbParameterBinder(command, DbDialect.Sqlite);
+#pragma warning restore CS0618
         var id = Guid.Parse("d4a7e904-730b-4f88-9a21-2258a9976419");
         var timestamp = new DateTimeOffset(2026, 10, 31, 15, 30, 0, TimeSpan.FromHours(-5));
 
@@ -68,7 +70,9 @@ public sealed class DbParameterBinderTests
     public void Add_NullAndNumericValues_BindsExpectedDbTypesAndDBNull()
     {
         using var command = new SqliteCommand();
+#pragma warning disable CS0618
         var binder = new DbParameterBinder(command, DbDialect.Sqlite);
+#pragma warning restore CS0618
 
         binder.Add("nullText", (string?)null);
         binder.Add("nullGuid", (Guid?)null);
@@ -98,7 +102,9 @@ public sealed class DbParameterBinderTests
     public void Add_InvalidParameterName_ThrowsArgumentException(string invalidName)
     {
         using var command = new SqliteCommand();
+#pragma warning disable CS0618
         var binder = new DbParameterBinder(command, DbDialect.Sqlite);
+#pragma warning restore CS0618
 
         Assert.Throws<ArgumentException>(() => binder.Add(invalidName, "value"));
     }

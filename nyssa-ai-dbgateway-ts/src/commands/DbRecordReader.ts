@@ -9,24 +9,34 @@
 //     +-- getDecimal(ordinalOrName)
 //     +-- getDouble(ordinalOrName)
 //     +-- getGuid(ordinalOrName)
+//     +-- getGuidArray(ordinalOrName)
 //     +-- getInt32(ordinalOrName)
+//     +-- getInt32Array(ordinalOrName)
 //     +-- getInt64(ordinalOrName)
+//     +-- getInt64Array(ordinalOrName)
 //     +-- getNullableBoolean(ordinalOrName)
 //     +-- getNullableBytes(ordinalOrName)
 //     +-- getNullableDateTimeOffset(ordinalOrName)
 //     +-- getNullableDecimal(ordinalOrName)
 //     +-- getNullableDouble(ordinalOrName)
 //     +-- getNullableGuid(ordinalOrName)
+//     +-- getNullableGuidArray(ordinalOrName)
 //     +-- getNullableInt32(ordinalOrName)
+//     +-- getNullableInt32Array(ordinalOrName)
 //     +-- getNullableInt64(ordinalOrName)
+//     +-- getNullableInt64Array(ordinalOrName)
 //     +-- getNullableString(ordinalOrName)
+//     +-- getNullableStringArray(ordinalOrName)
+//     +-- getNullableVector(ordinalOrName)
 //     +-- getString(ordinalOrName)
+//     +-- getStringArray(ordinalOrName)
 //     +-- getValue(ordinalOrName)
+//     +-- getVector(ordinalOrName)
 //     +-- isNull(ordinalOrName)
 //     +-- new(rows, columnNames)
 //     `-- next(signal)
 
-import { type DataRecordReader } from "./DataRecordReader.js";
+import { DbRecordValueCoercion } from "./DbRecordValueCoercion.js";
 
 export class DbRecordReader {
   private readonly rows: readonly (Record<string, unknown> | readonly unknown[])[];
@@ -107,11 +117,7 @@ export class DbRecordReader {
   }
 
   public getString(ordinalOrName: number | string): string {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    return String(val);
+    return DbRecordValueCoercion.formatString(this.requireNonNull(ordinalOrName));
   }
 
   public getNullableString(ordinalOrName: number | string): string | null {
@@ -119,24 +125,7 @@ export class DbRecordReader {
   }
 
   public getInt32(ordinalOrName: number | string): number {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    let num: number;
-    if (typeof val === "number") {
-      num = Math.trunc(val);
-    } else if (typeof val === "bigint") {
-      num = Number(val);
-    } else if (typeof val === "boolean") {
-      num = val ? 1 : 0;
-    } else {
-      num = parseInt(String(val), 10);
-    }
-    if (isNaN(num) || num < -2147483648 || num > 2147483647) {
-      throw new RangeError(`Column ${ordinalOrName} value ${String(val)} is outside 32-bit integer range.`);
-    }
-    return num;
+    return DbRecordValueCoercion.parseInt32(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableInt32(ordinalOrName: number | string): number | null {
@@ -144,20 +133,7 @@ export class DbRecordReader {
   }
 
   public getInt64(ordinalOrName: number | string): bigint {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (typeof val === "bigint") {
-      return val;
-    }
-    if (typeof val === "number") {
-      return BigInt(Math.trunc(val));
-    }
-    if (typeof val === "boolean") {
-      return val ? 1n : 0n;
-    }
-    return BigInt(String(val));
+    return DbRecordValueCoercion.parseInt64(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableInt64(ordinalOrName: number | string): bigint | null {
@@ -165,18 +141,7 @@ export class DbRecordReader {
   }
 
   public getDouble(ordinalOrName: number | string): number {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (typeof val === "number") {
-      return val;
-    }
-    const num = parseFloat(String(val));
-    if (isNaN(num)) {
-      throw new TypeError(`Column ${ordinalOrName} value ${String(val)} cannot be coerced to Double.`);
-    }
-    return num;
+    return DbRecordValueCoercion.parseDouble(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableDouble(ordinalOrName: number | string): number | null {
@@ -184,14 +149,8 @@ export class DbRecordReader {
   }
 
   public getDecimal(ordinalOrName: number | string): string {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (typeof val === "string") {
-      return val;
-    }
-    return String(val);
+    const val = this.requireNonNull(ordinalOrName);
+    return typeof val === "string" ? val : String(val);
   }
 
   public getNullableDecimal(ordinalOrName: number | string): string | null {
@@ -199,26 +158,7 @@ export class DbRecordReader {
   }
 
   public getBoolean(ordinalOrName: number | string): boolean {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (typeof val === "boolean") {
-      return val;
-    }
-    if (typeof val === "number" || typeof val === "bigint") {
-      return val !== 0 && val !== 0n;
-    }
-    if (typeof val === "string") {
-      const lower = val.trim().toLowerCase();
-      if (lower === "true" || lower === "1" || lower === "t") {
-        return true;
-      }
-      if (lower === "false" || lower === "0" || lower === "f") {
-        return false;
-      }
-    }
-    throw new TypeError(`Column ${ordinalOrName} cannot be coerced to Boolean.`);
+    return DbRecordValueCoercion.parseBoolean(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableBoolean(ordinalOrName: number | string): boolean | null {
@@ -226,24 +166,7 @@ export class DbRecordReader {
   }
 
   public getGuid(ordinalOrName: number | string): string {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (typeof val === "string") {
-      const trimmed = val.trim().toLowerCase();
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(trimmed)) {
-        return trimmed;
-      }
-      if (/^[0-9a-f]{32}$/.test(trimmed)) {
-        return `${trimmed.slice(0, 8)}-${trimmed.slice(8, 12)}-${trimmed.slice(12, 16)}-${trimmed.slice(16, 20)}-${trimmed.slice(20, 32)}`;
-      }
-    }
-    if (val instanceof Uint8Array && val.length === 16) {
-      const hex = Buffer.from(val).toString("hex").toLowerCase();
-      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-    }
-    throw new TypeError(`Column ${ordinalOrName} cannot be coerced to Guid.`);
+    return DbRecordValueCoercion.parseGuid(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableGuid(ordinalOrName: number | string): string | null {
@@ -251,25 +174,7 @@ export class DbRecordReader {
   }
 
   public getDateTimeOffset(ordinalOrName: number | string): Date {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
-    if (val instanceof Date) {
-      return new Date(val.getTime());
-    }
-    if (typeof val === "string") {
-      const d = new Date(val);
-      if (!isNaN(d.getTime())) {
-        return d;
-      }
-    }
-    if (typeof val === "number" || typeof val === "bigint") {
-      const num = Number(val);
-      const ms = num < 10000000000 ? num * 1000 : num;
-      return new Date(ms);
-    }
-    throw new TypeError(`Column ${ordinalOrName} cannot be coerced to DateTimeOffset.`);
+    return DbRecordValueCoercion.parseDateTimeOffset(this.requireNonNull(ordinalOrName), ordinalOrName);
   }
 
   public getNullableDateTimeOffset(ordinalOrName: number | string): Date | null {
@@ -277,10 +182,7 @@ export class DbRecordReader {
   }
 
   public getBytes(ordinalOrName: number | string): Uint8Array {
-    const val = this.getValue(ordinalOrName);
-    if (val === null || val === undefined) {
-      throw new Error(`Column ${ordinalOrName} is null.`);
-    }
+    const val = this.requireNonNull(ordinalOrName);
     if (val instanceof Uint8Array) {
       return val;
     }
@@ -289,5 +191,53 @@ export class DbRecordReader {
 
   public getNullableBytes(ordinalOrName: number | string): Uint8Array | null {
     return this.isNull(ordinalOrName) ? null : this.getBytes(ordinalOrName);
+  }
+
+  public getVector(ordinalOrName: number | string): Float32Array {
+    return DbRecordValueCoercion.parseVector(this.requireNonNull(ordinalOrName), ordinalOrName);
+  }
+
+  public getNullableVector(ordinalOrName: number | string): Float32Array | null {
+    return this.isNull(ordinalOrName) ? null : this.getVector(ordinalOrName);
+  }
+
+  public getStringArray(ordinalOrName: number | string): string[] {
+    return DbRecordValueCoercion.parseStringArray(this.requireNonNull(ordinalOrName), ordinalOrName);
+  }
+
+  public getNullableStringArray(ordinalOrName: number | string): string[] | null {
+    return this.isNull(ordinalOrName) ? null : this.getStringArray(ordinalOrName);
+  }
+
+  public getGuidArray(ordinalOrName: number | string): string[] {
+    return DbRecordValueCoercion.parseGuidArray(this.requireNonNull(ordinalOrName), ordinalOrName);
+  }
+
+  public getNullableGuidArray(ordinalOrName: number | string): string[] | null {
+    return this.isNull(ordinalOrName) ? null : this.getGuidArray(ordinalOrName);
+  }
+
+  public getInt64Array(ordinalOrName: number | string): bigint[] {
+    return DbRecordValueCoercion.parseInt64Array(this.requireNonNull(ordinalOrName), ordinalOrName);
+  }
+
+  public getNullableInt64Array(ordinalOrName: number | string): bigint[] | null {
+    return this.isNull(ordinalOrName) ? null : this.getInt64Array(ordinalOrName);
+  }
+
+  public getInt32Array(ordinalOrName: number | string): number[] {
+    return DbRecordValueCoercion.parseInt32Array(this.requireNonNull(ordinalOrName), ordinalOrName);
+  }
+
+  public getNullableInt32Array(ordinalOrName: number | string): number[] | null {
+    return this.isNull(ordinalOrName) ? null : this.getInt32Array(ordinalOrName);
+  }
+
+  private requireNonNull(ordinalOrName: number | string): unknown {
+    const val = this.getValue(ordinalOrName);
+    if (val === null || val === undefined) {
+      throw new Error(`Column ${ordinalOrName} is null.`);
+    }
+    return val;
   }
 }

@@ -39,8 +39,8 @@ This document lists product features in intended build order across the NyssaAI 
 * [x] F-03.02: Configurable Cloud Vault Secret Caching
 * [x] F-03.03: Out-of-Band Secret Capture
 * [x] F-03.04: Manifest Administration & Programmatic Registry Management
-* [ ] F-04.01: Discover Local Application Manifests & Resolve Broker Policies
-* [ ] F-04.02: Route Configuration Operations Through Local Broker Service
+* [x] F-04.01: Discover Local Application Manifests & Resolve Broker Policies
+* [x] F-04.02: Route Configuration Operations Through Local Broker Service
 
 ## Feature Inventory
 

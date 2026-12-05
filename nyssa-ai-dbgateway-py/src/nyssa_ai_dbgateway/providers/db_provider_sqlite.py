@@ -10,6 +10,7 @@
 
 import os
 import sqlite3
+import warnings
 from nyssa_ai_dbgateway.types import DbDialect, DbGatewayConfiguration
 from nyssa_ai_dbgateway.providers.db_connection_adapter import DbConnectionAdapter
 from nyssa_ai_dbgateway.providers.sqlite_connection_adapter import SqliteConnectionAdapter
@@ -44,6 +45,11 @@ class DbProviderSqlite:
 
     @staticmethod
     def prepare(settings: DbGatewayConfiguration) -> "DbProviderSqlite":
+        warnings.warn(
+            "SQLite support in nyssa-ai-dbgateway is deprecated; prefer 'pglite' or 'postgresql'.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         return DbProviderSqlite(settings.connection_string)
 
     @staticmethod

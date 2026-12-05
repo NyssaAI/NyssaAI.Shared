@@ -9,7 +9,7 @@ This specification defines the cross-language contracts shared by `NyssaAI.DbGat
 | `DatabaseProvider` Key | `DbDialect` | Status | Runtime Engine |
 | :--- | :--- | :--- | :--- |
 | `"postgresql"` | `PostgreSql` | Primary | `.NET`: `NpgsqlSlimDataSourceBuilder` (pooled, TLS enabled). `TS`: `pg.Pool`. `Python`: `psycopg`. |
-| `"pglite"` | `PostgreSql` | Primary (Local) | `TS`: embedded `@electric-sql/pglite` (data directory or `memory://`). `.NET` & `Python`: PostgreSQL v3 wire-protocol connection (`MaxPoolSize = 1`) to a local PGLite socket/port. |
+| `"pglite"` | `PostgreSql` | Primary (Local) | `TS`: embedded `@electric-sql/pglite` with `@electric-sql/pglite-pgvector` (data directory or `memory://`). `.NET` & `Python`: PostgreSQL v3 wire-protocol connection (`MaxPoolSize = 1`) to a local PGLite socket/port. |
 | `"sqlite"` | `Sqlite` | Deprecated (Backward-Compatible) | `.NET`: `Microsoft.Data.Sqlite`. `TS`: `better-sqlite3`. `Python`: `sqlite3`. Marked `[Obsolete]` / `@deprecated` / `DeprecationWarning`; all existing behavior and tests remain supported. |
 
 ---
@@ -23,7 +23,7 @@ This specification defines the cross-language contracts shared by `NyssaAI.DbGat
 - **Validation (Before SQL Execution):**
   - Reject empty vectors (`length == 0`) and any non-finite element (`NaN`, `+Infinity`, `-Infinity`) with `ArgumentException` (`.NET`) / `Validation` error (`TS`/`Python`).
 - **Wire Representation:**
-  - `PostgreSql` (`"postgresql"` and `"pglite"`): Native `pgvector` binary wire format (`.NET`: `Pgvector.Npgsql` `.UseVector()` on `NpgsqlSlimDataSourceBuilder`).
+  - `PostgreSql` (`"postgresql"` and `"pglite"`): Native `pgvector` binary wire format (`.NET`: built-in Native AOT `PgVectorTypeInfoResolverFactory` on `NpgsqlSlimDataSourceBuilder` with zero external `Pgvector` NuGet dependency; `TS`: `@electric-sql/pglite-pgvector` and PostgreSQL vector literals; `Python`: `psycopg` text/binary vector binding).
   - Legacy `Sqlite`: Little-endian IEEE-754 `float32` `BLOB` (`4 * dimensions` bytes).
 - **Row Reading (`IDataRecordReader`):**
   - `.NET`: `GetVector(int ordinal)` (`float[]`) and `GetNullableVector(int ordinal)` (`float[]?`).

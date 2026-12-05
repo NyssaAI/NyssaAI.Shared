@@ -38,13 +38,15 @@ class MigrationCatalog:
         self._steps = sorted(steps, key=lambda s: s.number)
         self._releases = list(releases or [])
 
-        # Validate step numbering (must start at 1 and be contiguous) and transactional SQL
+        # Validate step numbering (must start at 1 and be contiguous), timeouts, and transactional SQL
         for i, step in enumerate(self._steps):
             expected = i + 1
             if step.number != expected:
                 raise ValueError(
                     f"Migration steps must be contiguous starting at 1. Expected {expected}, got {step.number}."
                 )
+            if step.command_timeout_seconds is not None and step.command_timeout_seconds < 0:
+                raise ValueError("Migration step timeouts cannot be negative.")
             self._validate_step_sql(step)
 
         # Validate release pins when provided
@@ -60,6 +62,13 @@ class MigrationCatalog:
 
     @staticmethod
     def _validate_step_sql(step: MigrationStep) -> None:
+        if step.is_postgres_only:
+            if not MigrationSql.is_transactional(step.postgres_up_sql):
+                raise ValueError("Migration SQL must contain valid transactional statements.")
+            if step.postgres_down_sql is not None and not MigrationSql.is_transactional(step.postgres_down_sql):
+                raise ValueError("Migration SQL must contain valid transactional statements.")
+            return
+
         if step.up_sql is not None:
             if not MigrationSql.is_transactional(step.up_sql):
                 raise ValueError("Migration SQL must contain valid transactional statements.")

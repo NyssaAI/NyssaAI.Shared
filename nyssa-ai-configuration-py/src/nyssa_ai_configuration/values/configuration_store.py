@@ -6,12 +6,13 @@
 #     +-- get(namespace, key)
 #     +-- get_available_secret_providers()
 #     +-- get_entry(namespace, key)
+#     +-- get_json_value(namespace, key, encode_string)
 #     +-- get_namespace(namespace)
 #     +-- list(namespace)
 #     +-- list_entry_metadata(namespace)
 #     +-- merge_settings(namespace, serialized)
 #     +-- move(namespace, key, destination_provider)
-#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, clock, namespace_files, secret_cache)
+#     +-- new(configuration_directory, lock_timeout_ms, cipher, vaults, credentials, oauth_provider, recovery_protector, clock, namespace_files, secret_cache, shared_cipher_resolver)
 #     +-- reauthorize(namespace, key, browser_launcher)
 #     +-- recover(handle)
 #     +-- remove(namespace, key)
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Mapping
+import json
 from pathlib import Path
 import time
 
@@ -33,8 +35,10 @@ from nyssa_ai_configuration.cloud_key_vaults.cloud_key_vault_caching import Clou
 from nyssa_ai_configuration.cloud_key_vaults.secret_cache import SecretCache
 from nyssa_ai_configuration.cloud_key_vaults.types import ConfigurationPointer
 from nyssa_ai_configuration.encryption.configuration_cipher import ConfigurationCipher
+from nyssa_ai_configuration.encryption.local_encryption_provider import LocalEncryptionProvider
 from nyssa_ai_configuration.file_security.directory_safety import DirectorySafety
 from nyssa_ai_configuration.logging.configuration_log import ConfigurationLog
+from nyssa_ai_configuration.logging.types import ConfigurationLogOutcome
 from nyssa_ai_configuration.oauth.browser_launcher import BrowserLauncher
 from nyssa_ai_configuration.oauth.oauth_token_provider import OauthTokenProvider
 from nyssa_ai_configuration.oauth.types import OAuthOptions
@@ -55,18 +59,15 @@ class ConfigurationStore:
 
     def __init__(
         self,
-        configuration_directory: str | Path,
-        lock_timeout_ms: int = 10000,
-        cipher: ConfigurationCipher | None = None,
-        vaults: Mapping[str, CloudKeyVault] | None = None,
-        credentials: Mapping[str, tuple[str, str]] | None = None,
-        oauth_provider: OauthTokenProvider | None = None,
+        configuration_directory: str | Path, lock_timeout_ms: int = 10000,
+        cipher: ConfigurationCipher | None = None, vaults: Mapping[str, CloudKeyVault] | None = None,
+        credentials: Mapping[str, tuple[str, str]] | None = None, oauth_provider: OauthTokenProvider | None = None,
         recovery_protector: ConfigurationRecoveryTokenProtector | None = None,
-        clock: Callable[[], float] = time.monotonic,
-        namespace_files: Mapping[str, str] | None = None,
+        clock: Callable[[], float] = time.monotonic, namespace_files: Mapping[str, str] | None = None,
         secret_cache: SecretCache | None = None,
+        shared_cipher_resolver: Callable[[str, bool], Result[ConfigurationCipher | None]] | None = None,
     ) -> None:
-        """Initialize store with directory, timeout, cipher, vaults, credentials, OAuth provider, and recovery protector."""
+        """Initialize store with directory, timeout, cipher, vaults, credentials, OAuth, recovery, and shared cipher."""
         self._dir = Path(str(configuration_directory)).resolve()
         self._namespace_files = dict(namespace_files) if namespace_files is not None else {}
         self._lock_timeout_ms = lock_timeout_ms
@@ -76,19 +77,18 @@ class ConfigurationStore:
         self._oauth = oauth_provider or OauthTokenProvider(cipher=cipher, clock=clock)
         self._clock = clock
         self._secret_cache = secret_cache
+        self._local_encryption = LocalEncryptionProvider(cipher, shared_cipher_resolver)
         self._write_interceptor: Callable[[str], Result[None]] | None = None
         self._resolving_credentials: set[str] = set()
-        self._recovery = ConfigurationRecoveryCoordinator(self._open_document, self._get_vault, self._get_cipher, recovery_protector)
+        self._recovery = ConfigurationRecoveryCoordinator(self._open_document, self._get_vault, self._get_cipher, recovery_protector, self._local_encryption.seal_value)
         self._mover = ConfigurationMover(self._open_document, self._read_through, self._check_destination, self._recovery)
         self._namespace_handler = NamespaceDocumentHandler(self._open_document, self._read_through, self._check_destination, self._recovery)
 
     def clear_cache(self) -> None:
         """Evict all cached entries from the in-memory SecretCache and wrapped caching vaults."""
         if self._secret_cache is not None:
-            try:
-                self._secret_cache.clear()
-            except Exception:
-                pass
+            try: self._secret_cache.clear()
+            except Exception: pass
         for vault in self._vaults.values():
             if isinstance(vault, CloudKeyVaultCaching):
                 vault.clear_cache()
@@ -136,17 +136,33 @@ class ConfigurationStore:
         valid_entry = ConfigurationValueCodec.validate_entry(entry)
         return ok(entry) if valid_entry.ok else valid_entry
 
-    def get(self, namespace: str, key: str) -> Result[str]:
-        """Read and resolve the cleartext string value for (namespace, key) through its recorded provider."""
-        started = self._clock()
+    def _resolve_entry_value(self, namespace: str, key: str) -> Result[tuple[ConfigurationValue, str]]:
         entry_res = self.get_entry(namespace, key)
         if not entry_res.ok:
-            self._log_outcome("store.get", entry_res, started)
             return entry_res
         entry = entry_res.value
         res = ok(entry.value) if entry.is_literal else self._read_through(entry, namespace, key)
-        self._log_outcome("store.get", res, started, dependency=entry.provider or "local")
-        return res
+        return ok((entry, res.value)) if res.ok else res
+
+    def get(self, namespace: str, key: str) -> Result[str]:
+        """Read and resolve the cleartext string value for (namespace, key) through its recorded provider."""
+        started = self._clock()
+        resolved = self._resolve_entry_value(namespace, key)
+        if not resolved.ok:
+            self._log_outcome("store.get", resolved, started)
+            return resolved
+        entry, val = resolved.value
+        out: Result[str] = ok(val)
+        self._log_outcome("store.get", out, started, dependency=entry.provider or "local")
+        return out
+
+    def get_json_value(self, namespace: str, key: str, encode_string: bool = False) -> Result[str]:
+        """Read (namespace, key) and JSON-encode unquoted string values when encode_string is True."""
+        resolved = self._resolve_entry_value(namespace, key)
+        if not resolved.ok:
+            return resolved
+        entry, val = resolved.value
+        return ok(json.dumps(val, separators=(",", ":"))) if encode_string and not entry.is_json_value else ok(val)
 
     def set(self, namespace: str, key: str, value: str, provider: str | None = None, is_json: bool = False) -> Result[None]:
         """Write value to (namespace, key), preserving the existing provider when provider is None."""
@@ -197,15 +213,12 @@ class ConfigurationStore:
     def list_entry_metadata(self, namespace: str) -> Result[builtins.list[ConfigurationEntryMetadata]]:
         """Return entry metadata in UTF-16 ordinal order without resolving or decrypting provider values."""
         valid = DirectorySafety.validate_segment(namespace, "namespace")
-        if not valid.ok:
-            return valid
-        read_res = self._open_document(namespace).read()
+        read_res = self._open_document(namespace).read() if valid.ok else valid
         if not read_res.ok:
             return read_res
         return ok([
             ConfigurationEntryMetadata(
-                key=k,
-                provider="plaintext" if read_res.value[k].is_literal else read_res.value[k].provider,
+                key=k, provider="plaintext" if read_res.value[k].is_literal else read_res.value[k].provider,
                 is_secret=read_res.value[k].encrypted or not read_res.value[k].is_literal,
                 reauth_required=read_res.value[k].reauth_required,
             )
@@ -277,14 +290,11 @@ class ConfigurationStore:
         return self._recovery.recover(handle)
 
     def _open_document(self, namespace: str) -> ConfigurationDocumentLocalFile:
-        return ConfigurationDocumentLocalFile(
-            self._dir, namespace, self._lock_timeout_ms, self._write_interceptor, self._clock, self._namespace_files.get(namespace)
-        )
+        return ConfigurationDocumentLocalFile(self._dir, namespace, self._lock_timeout_ms, self._write_interceptor, self._clock, self._namespace_files.get(namespace))
 
     def _read_through(self, entry: ConfigurationValue, namespace: str, key: str) -> Result[str]:
         if entry.provider == "aesLocal":
-            c_res = self._get_cipher()
-            return c_res.value.open(entry.value, namespace, key) if c_res.ok else c_res
+            return self._local_encryption.open_value(entry.value, namespace, key)
         if entry.provider == "oauth":
             return self._oauth.read_access_token(namespace, key, entry, self._open_document(namespace))
         v_res = self._get_vault(entry.provider)
@@ -297,10 +307,7 @@ class ConfigurationStore:
         if provider_name in ("", "literal"):
             return ok(ConfigurationValue(value=value, is_json_value=is_json))
         if provider_name == "aesLocal":
-            c_res = self._get_cipher()
-            if not c_res.ok:
-                return c_res
-            sealed = c_res.value.seal(value, namespace, key)
+            sealed = self._local_encryption.seal_value(value, namespace, key)
             return ok(ConfigurationValue(value=sealed.value, provider="aesLocal", encrypted=True, is_json_value=is_json)) if sealed.ok else sealed
         v_res = self._get_vault(provider_name)
         if not v_res.ok:
@@ -312,8 +319,7 @@ class ConfigurationStore:
         if provider_name in ("", "literal"):
             return ok(None)
         if provider_name == "aesLocal":
-            c_res = self._get_cipher()
-            return ok(None) if c_res.ok else c_res
+            return self._local_encryption.check_available()
         v_res = self._get_vault(provider_name)
         if not v_res.ok:
             return v_res
@@ -332,15 +338,13 @@ class ConfigurationStore:
     @staticmethod
     def _validate_address(namespace: str, key: str) -> Result[None]:
         ns_ok = DirectorySafety.validate_segment(namespace, "namespace")
-        if not ns_ok.ok:
-            return ns_ok
+        if not ns_ok.ok: return ns_ok
         return ok(None) if key and key.strip() else fail("Configuration key cannot be blank.", "Validation")
 
     def _log_outcome(self, operation: str, res: Result[object], started: float, dependency: str = "local") -> None:
         elapsed_ms = (self._clock() - started) * 1000.0
-        if res.ok:
-            ConfigurationLog.completed(operation, "success", elapsed_ms, "none", dependency, 1)
-        elif res.category in ("Validation", "Conflict", "NotFound", "Forbidden"):
-            ConfigurationLog.completed(operation, "rejected", elapsed_ms, res.category.lower(), dependency, 1)
-        else:
-            ConfigurationLog.completed(operation, "failure", elapsed_ms, res.category.lower(), dependency, 1)
+        outcome: ConfigurationLogOutcome = (
+            "success" if res.ok else ("rejected" if res.category in ("Validation", "Conflict", "NotFound", "Forbidden") else "failure")
+        )
+        reason = "none" if res.ok else res.category.lower()
+        ConfigurationLog.completed(operation, outcome, elapsed_ms, reason, dependency, 1)

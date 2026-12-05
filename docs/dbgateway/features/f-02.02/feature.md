@@ -1,7 +1,7 @@
 ---
 id: F-02.02
 group: "02"
-status: planned
+status: completed
 ---
 
 # F-02.02 Run PostgreSQL-Native Migrations Across PostgreSQL & PGLite

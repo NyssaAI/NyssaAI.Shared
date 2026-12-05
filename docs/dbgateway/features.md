@@ -27,19 +27,19 @@ This document catalogs product capabilities for `NyssaAI.DbGateway` (`.NET`), `@
 ### Group 00: Foundation & Provider Lifecycle
 
 - [x] F-00.01: Execute Typed Commands, Queries & Transactions Without Reflection
-- [ ] F-00.02: Connect to Local PGLite & Pooled PostgreSQL Providers
-- [ ] F-00.03: Deprecate SQLite Provider While Preserving Existing Workloads
+- [x] F-00.02: Connect to Local PGLite & Pooled PostgreSQL Providers
+- [x] F-00.03: Deprecate SQLite Provider While Preserving Existing Workloads
 
 ### Group 01: Parameter Coercion, Vector Embeddings & Structured Data
 
 - [x] F-01.01: Normalize Scalar, Identifier & Timestamp Parameters Across Engines
-- [ ] F-01.02: Bind & Read Vector Embeddings for Similarity Queries
-- [ ] F-01.03: Bind Structured JSON Documents & Typed Array Parameters
+- [x] F-01.02: Bind & Read Vector Embeddings for Similarity Queries
+- [x] F-01.03: Bind Structured JSON Documents & Typed Array Parameters
 
 ### Group 02: Schema Migrations & Release Verification
 
 - [x] F-02.01: Apply Paired & Universal Schema Migrations with Fingerprint Checks
-- [ ] F-02.02: Run PostgreSQL-Native Migrations Across PostgreSQL & PGLite
+- [x] F-02.02: Run PostgreSQL-Native Migrations Across PostgreSQL & PGLite
 
 ---
 
