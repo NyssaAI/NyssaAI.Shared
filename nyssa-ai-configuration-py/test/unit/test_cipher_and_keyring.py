@@ -133,3 +133,39 @@ def test_keyring_protected_file_persists_32_byte_key(tmp_path: Path) -> None:
     assert keyring.delete_key("nyssa-ai-configuration", "nyssa").ok
     after_del = keyring.get_key("nyssa-ai-configuration", "nyssa")
     assert after_del.ok and after_del.value is None
+
+
+def test_keyring_protected_file_isolates_local_account_slots(tmp_path: Path) -> None:
+    """Verify KeyringProtectedFile stores @local:<hex> accounts in separate .nyssa-local-<hex>.key files."""
+    store_dir = tmp_path / "keys"
+    keyring = KeyringProtectedFile(store_dir)
+    key_master = os.urandom(32)
+    key_local_a = os.urandom(32)
+    key_local_b = os.urandom(32)
+
+    assert keyring.set_key("nyssa-ai-configuration", "orders", key_master).ok
+    assert keyring.set_key("nyssa-ai-configuration", "orders@local:0123456789abcdef", key_local_a).ok
+    assert keyring.set_key("nyssa-ai-configuration", "orders@local:fedcba9876543210", key_local_b).ok
+
+    assert (store_dir / ".nyssa-key").is_file()
+    assert (store_dir / ".nyssa-local-0123456789abcdef.key").is_file()
+    assert (store_dir / ".nyssa-local-fedcba9876543210.key").is_file()
+
+    read_master = keyring.get_key("nyssa-ai-configuration", "orders")
+    read_local_a = keyring.get_key("nyssa-ai-configuration", "orders@local:0123456789abcdef")
+    read_local_b = keyring.get_key("nyssa-ai-configuration", "orders@local:fedcba9876543210")
+    assert read_master.ok and read_master.value == key_master
+    assert read_local_a.ok and read_local_a.value == key_local_a
+    assert read_local_b.ok and read_local_b.value == key_local_b
+
+    assert keyring.delete_key("nyssa-ai-configuration", "orders@local:0123456789abcdef").ok
+    deleted_read = keyring.get_key("nyssa-ai-configuration", "orders@local:0123456789abcdef")
+    assert deleted_read.ok and deleted_read.value is None
+    read_local_b_after = keyring.get_key("nyssa-ai-configuration", "orders@local:fedcba9876543210")
+    read_master_after = keyring.get_key("nyssa-ai-configuration", "orders")
+    assert read_local_b_after.ok and read_local_b_after.value == key_local_b
+    assert read_master_after.ok and read_master_after.value == key_master
+
+    for bad_account in ("orders@local:../escape", "orders@local:"):
+        bad_res = keyring.set_key("nyssa-ai-configuration", bad_account, key_master)
+        assert not bad_res.ok and bad_res.category == "Validation"

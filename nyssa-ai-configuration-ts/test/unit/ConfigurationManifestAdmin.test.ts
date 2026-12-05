@@ -42,6 +42,7 @@ describe("ConfigurationManifestAdmin and v0.9.0 Parity", () => {
     expect(snapshotRes.value.applications).toEqual([]);
     expect(snapshotRes.value.keyVaults).toEqual([]);
     expect(snapshotRes.value.namespaceRegistry).toEqual({});
+    expect(snapshotRes.value.broker).toEqual({ isEnabled: false, endpoint: undefined });
   });
 
   it("readManifest_whenPopulated_returnsAppsVaultSecretNamesAndRegistryWithoutUnsealing", async () => {
@@ -70,8 +71,12 @@ describe("ConfigurationManifestAdmin and v0.9.0 Parity", () => {
     expect(snapshotRes.value.applications).toHaveLength(1);
     const app = snapshotRes.value.applications[0]!;
     expect(app.name).toBe("orders");
-    expect(app.configurationDirectory).toBe(path.resolve(path.dirname(manifestPath), "apps/orders"));
+    expect(app.configurationDirectory).toBe(path.resolve(path.dirname(path.resolve(manifestPath)), "apps/orders"));
     expect(app.sharedNamespaces).toEqual(["common-smtp"]);
+    expect(app.effectiveUseBroker).toBe(false);
+    expect(Object.prototype.propertyIsEnumerable.call(app, "effectiveUseBroker")).toBe(true);
+    expect(Object.keys(app)).toContain("effectiveUseBroker");
+    expect(snapshotRes.value.broker).toEqual({ isEnabled: false, endpoint: undefined });
 
     expect(snapshotRes.value.keyVaults).toHaveLength(1);
     const vault = snapshotRes.value.keyVaults[0]!;

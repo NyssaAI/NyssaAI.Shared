@@ -89,7 +89,7 @@ class ManifestApplicationManager:
                     else (resolved_manifest.parent / dir_candidate).resolve()
                 )
                 updated_section["configurationDirectory"] = stored_dir
-            elif existing_entry is not None:
+            elif existing_entry is not None and existing_entry.configuration_directory.strip():
                 resolved_dir = Path(existing_entry.configuration_directory)
             else:
                 updated_section["configurationDirectory"] = application_name
@@ -110,7 +110,7 @@ class ManifestApplicationManager:
 
             apps_dict[application_name] = updated_section
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved_manifest, serialized)
             if not write_res.ok:
@@ -163,7 +163,7 @@ class ManifestApplicationManager:
             apps_dict.pop(application_name, None)
             cleaned_registry = ManifestApplicationManager.prune_unreferenced_namespaces(apps_dict, namespace_registry)
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, cleaned_registry
+                existing_doc.key_vaults, apps_dict, cleaned_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved, serialized)
             if not write_res.ok:

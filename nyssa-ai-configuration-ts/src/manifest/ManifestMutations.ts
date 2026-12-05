@@ -104,7 +104,8 @@ export class ManifestMutations {
         ...(resolvedLegacyTimeout !== undefined ? { lockTimeout: resolvedLegacyTimeout } : {}),
         ...(previous?.sharedNamespaces !== undefined && previous.sharedNamespaces.length > 0
           ? { sharedNamespaces: [...previous.sharedNamespaces] }
-          : {})
+          : {}),
+        ...(typeof previous?.useBroker === "boolean" ? { useBroker: previous.useBroker } : {})
       };
 
       const writeRes = ManifestFileLock.writeJsonAtomically(

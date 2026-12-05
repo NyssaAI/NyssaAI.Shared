@@ -64,6 +64,9 @@ export class MigrationRunner {
     if (!this.catalog) {
       throw new Error("No migration catalog is registered.");
     }
+    if (this.provider.dialect === "sqlite" && this.catalog.steps.some((step) => step.isPostgresOnly)) {
+      return false;
+    }
     const conn = await this.provider.openConnection(signal);
     try {
       await this.ensureMigrationsTable(conn, signal);
@@ -85,6 +88,9 @@ export class MigrationRunner {
     if (!this.catalog) {
       throw new Error("No migration catalog is registered.");
     }
+    if (this.provider.dialect === "sqlite" && this.catalog.steps.some((step) => step.isPostgresOnly)) {
+      throw new Error("Migrations containing PostgreSQL-only steps cannot be executed against SQLite.");
+    }
     const conn = await this.provider.openConnection(signal);
     try {
       await this.ensureMigrationsTable(conn, signal);
@@ -105,6 +111,12 @@ export class MigrationRunner {
     const started = performance.now();
     const catalog = this.catalog!;
     const dialect = this.provider.dialect;
+    if (dialect === "sqlite" && catalog.steps.some((step) => step.isPostgresOnly)) {
+      throw new Error("Migrations containing PostgreSQL-only steps cannot be executed against SQLite.");
+    }
+    if (dialect !== "sqlite" && dialect !== "postgres") {
+      throw new Error(`Unsupported migration dialect "${String(dialect)}".`);
+    }
     const conn = await this.provider.openConnection(signal);
     let inTransaction = false;
 

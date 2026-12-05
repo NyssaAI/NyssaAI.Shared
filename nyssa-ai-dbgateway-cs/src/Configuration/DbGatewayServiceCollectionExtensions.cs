@@ -36,6 +36,7 @@ public static class DbGatewayServiceCollectionExtensions
         [
             new() { DatabaseProvider = "sqlite", Prepare = DbProviderSqlite.Prepare },
             new() { DatabaseProvider = "postgresql", Prepare = DbProviderPostgres.Prepare },
+            new() { DatabaseProvider = "pglite", Prepare = DbProviderPglite.Prepare },
             .. providers ?? []
         ]);
 

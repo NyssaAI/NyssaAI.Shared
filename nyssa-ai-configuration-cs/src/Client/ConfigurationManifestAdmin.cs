@@ -30,9 +30,10 @@ public static partial class ConfigurationManifestAdmin
             return Result<ManifestSnapshot>.Success(new ManifestSnapshot());
 
         var manifest = read.Value;
+        var globalBrokerEnabled = manifest.Broker?.IsEnabled ?? false;
         var applications = (manifest.Applications ?? [])
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv => ToApplicationInfo(fullPath, kv.Key, kv.Value))
+            .Select(kv => ToApplicationInfo(fullPath, kv.Key, kv.Value, globalBrokerEnabled))
             .ToList();
 
         var vaults = (manifest.KeyVaults ?? [])
@@ -48,6 +49,11 @@ public static partial class ConfigurationManifestAdmin
         {
             Applications = applications,
             KeyVaults = vaults,
+            Broker = new ManifestBrokerInfo
+            {
+                IsEnabled = globalBrokerEnabled,
+                Endpoint = manifest.Broker?.Endpoint,
+            },
             NamespaceRegistry = registry,
         });
     }
@@ -77,24 +83,28 @@ public static partial class ConfigurationManifestAdmin
         if (read.Value.Applications is null || !read.Value.Applications.TryGetValue(applicationName, out var section))
             return Result<IReadOnlyList<ManifestNamespaceInfo>>.Failure(ConfigurationManifestReader.ApplicationNotListed(fullPath, applicationName));
 
-        if (string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
+        var effectiveUseBroker = section.UseBroker ?? read.Value.Broker?.IsEnabled ?? false;
+        if (!effectiveUseBroker && string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
             return Result<IReadOnlyList<ManifestNamespaceInfo>>.Failure(ConfigurationManifestReader.DirectoryNotNamed(fullPath, applicationName));
 
         var map = new Dictionary<string, ManifestNamespaceInfo>(StringComparer.Ordinal);
-        var appDir = ConfigurationManifestReader.ResolveDirectory(fullPath, section.ConfigurationDirectory);
-        if (Directory.Exists(appDir))
+        if (!string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
         {
-            foreach (var file in Directory.EnumerateFiles(appDir, "*.json", SearchOption.TopDirectoryOnly))
+            var appDir = ConfigurationManifestReader.ResolveDirectory(fullPath, section.ConfigurationDirectory);
+            if (Directory.Exists(appDir))
             {
-                var name = Path.GetFileNameWithoutExtension(file);
-                if (string.IsNullOrWhiteSpace(name)
-                    || name.StartsWith('.')
-                    || string.Equals(name, ConfigurationManifestReader.FileName[..^".json".Length], StringComparison.OrdinalIgnoreCase))
+                foreach (var file in Directory.EnumerateFiles(appDir, "*.json", SearchOption.TopDirectoryOnly))
                 {
-                    continue;
-                }
+                    var name = Path.GetFileNameWithoutExtension(file);
+                    if (string.IsNullOrWhiteSpace(name)
+                        || name.StartsWith('.')
+                        || string.Equals(name, ConfigurationManifestReader.FileName[..^".json".Length], StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
 
-                map[name] = new ManifestNamespaceInfo { Namespace = name, IsShared = false, ExistsOnDisk = true };
+                    map[name] = new ManifestNamespaceInfo { Namespace = name, IsShared = false, ExistsOnDisk = true };
+                }
             }
         }
 
@@ -179,12 +189,18 @@ public static partial class ConfigurationManifestAdmin
         }
 
         var manifest = read.Value;
+        var globalBrokerEnabled = manifest.Broker?.IsEnabled ?? false;
         foreach (var (appName, section) in manifest.Applications ?? [])
         {
+            var effectiveUseBroker = section.UseBroker ?? globalBrokerEnabled;
             if (string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
             {
-                var missingDir = ConfigurationManifestReader.DirectoryNotNamed(fullPath, appName);
-                RecordErrors([missingDir]);
+                if (!effectiveUseBroker)
+                {
+                    var missingDir = ConfigurationManifestReader.DirectoryNotNamed(fullPath, appName);
+                    RecordErrors([missingDir]);
+                }
+
                 continue;
             }
 
@@ -209,7 +225,8 @@ public static partial class ConfigurationManifestAdmin
     private static ManifestApplicationInfo ToApplicationInfo(
         string manifestPath,
         string applicationName,
-        ApplicationManifestEntry entry)
+        ApplicationManifestEntry entry,
+        bool globalBrokerEnabled)
     {
         var lockTimeoutMs = entry.LockTimeoutMs;
         if (!lockTimeoutMs.HasValue && entry.LockTimeout is not null)
@@ -228,6 +245,8 @@ public static partial class ConfigurationManifestAdmin
                 : ConfigurationManifestReader.ResolveDirectory(manifestPath, entry.ConfigurationDirectory),
             LockTimeoutMs = lockTimeoutMs,
             SharedNamespaces = entry.SharedNamespaces ?? [],
+            UseBroker = entry.UseBroker,
+            EffectiveUseBroker = entry.UseBroker ?? globalBrokerEnabled,
         };
     }
 

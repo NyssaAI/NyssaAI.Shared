@@ -20,6 +20,13 @@ internal sealed class MigrationRunner : IMigrationRunner
         if (_catalog is null)
             throw new InvalidOperationException("No migration catalog is registered.");
         var target = _catalog.Resolve(release);
+        var dialect = _provider.Dialect;
+#pragma warning disable CS0618
+        if (dialect == DbDialect.Sqlite && _catalog.Steps.Any(step => step.IsPostgresOnly))
+#pragma warning restore CS0618
+        {
+            throw new InvalidOperationException("Migrations containing PostgreSQL-only steps cannot be executed against SQLite.");
+        }
         cancellationToken.ThrowIfCancellationRequested();
         var connection = await _provider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))
@@ -27,7 +34,6 @@ internal sealed class MigrationRunner : IMigrationRunner
             DbTransaction? transaction = null;
             var sqlite = connection as SqliteConnection;
             var sqliteActive = false;
-            var dialect = _provider.Dialect;
             try
             {
                 if (_provider.DatabaseProvider == "sqlite" && sqlite is not null)
@@ -39,7 +45,7 @@ internal sealed class MigrationRunner : IMigrationRunner
                     SqliteException.ThrowExceptionForRC(acquired, sqlite.Handle);
                     sqliteActive = true;
                 }
-                else if (_provider.DatabaseProvider == "postgresql" && connection is Npgsql.NpgsqlConnection)
+                else if (dialect == DbDialect.PostgreSql && connection is Npgsql.NpgsqlConnection)
                 {
                     transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
                     await using (var acquire = Command(connection, transaction, "SELECT pg_try_advisory_xact_lock(564535375002)", _catalog.CommandTimeoutSeconds))
@@ -115,6 +121,10 @@ internal sealed class MigrationRunner : IMigrationRunner
                 else
                 {
                     await transaction!.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    if (applied > 0 && connection is Npgsql.NpgsqlConnection npgsqlConnection)
+                    {
+                        await npgsqlConnection.ReloadTypesAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
                 return new() { FromNumber = current, ToNumber = target, AppliedCount = applied };

@@ -22,6 +22,10 @@ internal sealed record ApplicationManifestEntry
     [JsonPropertyName("sharedNamespaces")]
     public string[]? SharedNamespaces { get; init; }
 
+    /// <summary>Gets whether this application should use the configuration broker, or null for default.</summary>
+    [JsonPropertyName("useBroker")]
+    public bool? UseBroker { get; init; }
+
     /// <summary>
     /// Gets any legacy per-application <c>keyVault</c> element solely so the reader can enforce
     /// the private-file gate first and reject legacy per-application vault sections with a clear

@@ -19,4 +19,11 @@ internal sealed class LocalEncryption : IEncryption
     /// <inheritdoc/>
     public IConfigurationProvider OpenProvider(IConfigurationCipher cipher, string name = "aesLocal") =>
         new ConfigurationProviderLocalEncryption(cipher, name);
+
+    /// <inheritdoc/>
+    public IConfigurationProvider OpenProvider(
+        IConfigurationCipher cipher,
+        string name,
+        Func<string, bool, Result<IConfigurationCipher?>>? sharedCipherResolver) =>
+        new ConfigurationProviderLocalEncryption(cipher, name, sharedCipherResolver);
 }

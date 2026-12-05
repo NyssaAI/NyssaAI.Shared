@@ -2,29 +2,40 @@
 # Public interface:
 # +-- ApplicationManifestEntry
 # |   +-- configuration_directory
+# |   +-- effective_use_broker
 # |   +-- lock_timeout_ms
 # |   +-- namespace_files
-# |   `-- shared_namespaces
+# |   +-- shared_namespaces
+# |   `-- use_broker
 # +-- BootstrapOptions
+# |   +-- allow_local_manifest_discovery
 # |   +-- application_name
 # |   +-- auto_provision_application
+# |   +-- bypass_broker
 # |   +-- configuration_directory
 # |   +-- home_directory
 # |   +-- key_vault
 # |   +-- key_vaults
 # |   +-- lock_timeout_ms
 # |   +-- manifest_path
+# |   +-- runtime_root
 # |   `-- systemd_credential_name
 # +-- ConfigurationManifestDocument
 # |   +-- applications
+# |   +-- broker
 # |   +-- key_vaults
 # |   +-- namespace_registry
 # |   `-- version
 # +-- ManifestApplicationInfo
 # |   +-- configuration_directory
+# |   +-- effective_use_broker
 # |   +-- lock_timeout_ms
 # |   +-- name
-# |   `-- shared_namespaces
+# |   +-- shared_namespaces
+# |   `-- use_broker
+# +-- ManifestBrokerInfo
+# |   +-- endpoint
+# |   `-- is_enabled
 # +-- ManifestHealthReport
 # |   +-- application_count
 # |   +-- exists
@@ -43,6 +54,7 @@
 # |   `-- value
 # +-- ManifestSnapshot
 # |   +-- applications
+# |   +-- broker
 # |   +-- key_vaults
 # |   `-- namespace_registry
 # +-- ManifestVaultInfo
@@ -111,10 +123,19 @@ class VaultOptions:
 
 
 @dataclass(frozen=True, slots=True)
+class ManifestBrokerInfo:
+    """Configuration broker settings in config-manifest.json."""
+
+    is_enabled: bool = False
+    endpoint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ApplicationManifestEntry:
-    """Resolved bootstrap entry for a single application inside config-manifest.json."""
 
     configuration_directory: str
+    use_broker: bool | None = None
+    effective_use_broker: bool = False
     lock_timeout_ms: int = 10000
     namespace_files: Mapping[str, str] = field(default_factory=dict)
     shared_namespaces: tuple[str, ...] = ()
@@ -125,6 +146,7 @@ class ConfigurationManifestDocument:
     """Parsed version 1 configuration manifest document."""
 
     version: int = 1
+    broker: ManifestBrokerInfo = field(default_factory=ManifestBrokerInfo)
     applications: Mapping[str, ApplicationManifestEntry] = field(default_factory=dict)
     key_vaults: Mapping[str, VaultManifestEntry] = field(default_factory=dict)
     namespace_registry: Mapping[str, str] = field(default_factory=dict)
@@ -136,6 +158,8 @@ class ManifestApplicationInfo:
 
     name: str
     configuration_directory: str
+    use_broker: bool | None = None
+    effective_use_broker: bool = False
     lock_timeout_ms: int | None = None
     shared_namespaces: tuple[str, ...] = ()
 
@@ -167,6 +191,7 @@ class ManifestSnapshot:
     """Read-only snapshot of a configuration manifest's non-sensitive metadata."""
 
     applications: tuple[ManifestApplicationInfo, ...] = ()
+    broker: ManifestBrokerInfo = field(default_factory=ManifestBrokerInfo)
     key_vaults: tuple[ManifestVaultInfo, ...] = ()
     namespace_registry: Mapping[str, str] = field(default_factory=dict)
 
@@ -197,3 +222,6 @@ class BootstrapOptions:
     key_vaults: Sequence[VaultOptions] = ()
     systemd_credential_name: str | None = None
     auto_provision_application: bool = True
+    allow_local_manifest_discovery: bool = True
+    bypass_broker: bool = False
+    runtime_root: str | None = None

@@ -22,7 +22,12 @@ Application Namespace Files (Stored locally or selected from the shared namespac
     └── <registered-file>.lock       <-- Kernel handle-based non-unlinking lock file
 ```
 
-For a complete side-by-side example of a single hypothetical application (`AcmeCommerce`) with two named components (`checkout-api` and `fulfillment-worker`) across **Linux**, **Windows**, and **macOS** — showing where the running code, `config-manifest.json`, `<namespace>.json` files, and OS Keyring entries reside — see [`platform-filesystem-layout.md`](platform-filesystem-layout.md).
+For a complete side-by-side example of a single hypothetical application (`AcmeCommerce`) with two named components (`checkout-api` and `fulfillment-worker`) across **Linux**, **Windows**, and **macOS** (showing where the running code, `config-manifest.json`, `<namespace>.json` files, and OS Keyring entries reside), see [`platform-filesystem-layout.md`](platform-filesystem-layout.md).
+
+### Manifest Discovery Precedence
+1. **Explicit Code Pin:** Tests or internal broker tools passing an explicit `BootstrapOptions.ConfigManifest` with `AllowLocalManifestDiscovery = false` (or `BypassBroker = true`) open that exact file.
+2. **Local Application Manifest:** `<runtimeRoot>/.nyssa-ai/config-manifest.json` beside the executable (verified owner-only via `DirectorySafety.VerifyFile`; never read from `cwd` or environment variables).
+3. **User Master Manifest:** `~/.nyssa-ai/config-manifest.json` (provisioned in local mode on first use when neither manifest exists and `AutoProvisionApplication == true`).
 
 ---
 
@@ -38,6 +43,7 @@ The central file read and written by the configuration component to bootstrap ap
   - [`config-manifest.json`](config-manifest.json): Full multi-application manifest with shared root `keyVaults` and `namespaceRegistry` entries, application opt-ins, and custom timeout settings.
   - [`config-manifest.minimal.json`](config-manifest.minimal.json): Minimal manifest automatically provisioned on an application's first run (`keyVaults` omitted when empty).
   - [`config-manifest.vault.json`](config-manifest.vault.json): Advanced multi-vault manifest configuring Bitwarden Secrets Manager (project-scoped) and Azure Key Vault integrations at the root `keyVaults` level.
+  - [`config-manifest.broker.json`](config-manifest.broker.json): Broker-enabled manifest demonstrating global `broker.isEnabled` alongside per-application `useBroker` overrides.
 
 ### B. Namespace Document Envelope (`namespace-envelope.template.json`)
 - **File**: [`namespace-envelope.template.json`](namespace-envelope.template.json)
@@ -68,6 +74,10 @@ Application data (such as database credentials, API keys, or mail server setting
 ```json
 {
   "version": 1,
+  "broker": {
+    "isEnabled": false,
+    "endpoint": null
+  },
   "keyVaults": {
     "<VaultName>": {
       "kind": "<string>",
@@ -93,13 +103,20 @@ Application data (such as database credentials, API keys, or mail server setting
     "<ApplicationName>": {
       "configurationDirectory": "<string>",
       "lockTimeoutMs": 10000,
-      "sharedNamespaces": ["<NamespaceName>"]
+      "sharedNamespaces": ["<NamespaceName>"],
+      "useBroker": true
     }
   }
 }
 ```
 
 - **`version`** (`int`): Strictly `1`.
+- **`broker`** (`object`, optional): Manifest-wide broker routing settings (`isEnabled`: boolean defaulting to `false`; optional `endpoint`: custom Unix socket path or Windows Named Pipe name, or `null` for platform default). Omitted on disk when unused.
+- **`applications.<ApplicationName>.useBroker`** (`boolean`, optional): Per-application override (`true` or `false`). Effective routing is `effectiveUseBroker = app.useBroker ?? manifest.broker?.isEnabled ?? false` (forced `false` when `BootstrapOptions.BypassBroker == true`). When `effectiveUseBroker == true`, `configurationDirectory` is optional (and preserved if already present).
+- **Scoped Keyring Custody (`aesLocal`):**
+  - User Master Manifest private app key: `(service = "nyssa-ai-configuration", account = "<ApplicationName>")`.
+  - Local Application Manifest private app key: `(service = "nyssa-ai-configuration", account = "<ApplicationName>@local:<16-hex-sha256-of-canonical-manifest-dir>")`.
+  - Same-OS-user `sharedNamespaces` key: `(service = "nyssa-ai-configuration", account = "_shared/<namespace>")` with AAD `("shared/<namespace>", "<key>")`.
 - **`keyVaults`** (`object`, optional): Shared root-level map of external cloud key vaults keyed by `<VaultName>` (cannot be blank, contain `/`, `\`, whitespace, or control characters, or use case-insensitively reserved names `"aesLocal"`, `"literal"`, `"oauth"`, `"default"`, `"plaintext"`). Omitted on disk when empty (`{}`).
   - Each entry defines `kind`, optional absolute `endpoint` URI, optional local OAuth `credential` pointer (`"ns/key"`), optional `cacheTTLSeconds` (`integer >= 0`, defaults to `60`, `0` disables caching; also accepted under `settings["cacheTTLSeconds"]`), optional `settings` map (omitted when empty), and optional `secrets` map (omitted when empty; redundant inner `"name"` is omitted when writing and must match `<VaultName>` if present).
   - **`secrets` Mandatory Encryption**: Every `keyVaults.<VaultName>.secrets.<secretKey>` entry MUST be an encrypted `aesLocal` envelope (`{"value": "<FormatVersion 2 Base64URL>", "provider": "aesLocal", "encrypted": true}`) sealed with the shared manifest master key (`service = "nyssa-ai-configuration"`, `account = "_manifest"`) and AAD `("keyVaults/<VaultName>", "<secretKey>")`. Plaintext strings are rejected with `Validation`.
@@ -135,3 +152,48 @@ Every `<namespace>.json` file contains a dictionary of keys mapping to entry env
 - `encrypted`: Omitted if `false`.
 - `reauth_required`: Omitted if `false`.
 - `json`: Omitted if `false`.
+
+---
+
+## 6. Host-Local Broker IPC Wire Protocol (`mode: "config"`)
+
+When `effectiveUseBroker == true`, `NyssaAI.Configuration` (`.NET`, `TypeScript`, and `Python`) connects to `NyssaAI.Configuration.Broker` (`nyssa-config`) over the platform local IPC endpoint:
+- **Linux:** `/run/nyssa-config/nyssa-config.sock`
+- **macOS:** `/var/run/nyssa-config/nyssa-config.sock`
+- **Windows:** Named Pipe `nyssa-config` (`\\.\pipe\nyssa-config`)
+
+Each request and response is a single UTF-8 newline-delimited JSON object:
+
+```json
+{
+  "mode": "config",
+  "operation": "list | listMetadata | get | getNamespace | set | setNamespace | mergeNamespace | remove | move | recover",
+  "application": "<ApplicationName>",
+  "namespace": "<NamespaceName>",
+  "key": "<optional key>",
+  "value": "<optional JSON value or string>",
+  "provider": "<optional provider name>",
+  "json": false,
+  "recoveryHandle": "<optional exported handle>"
+}
+```
+
+```json
+{
+  "ok": true,
+  "value": "<optional resolved string or JSON payload>",
+  "keys": ["<optional ordinal key list>"],
+  "metadata": [],
+  "removal": { "remoteValueRemains": false },
+  "move": { "sourceWithdrawn": true },
+  "recovery": { "status": "completed" },
+  "error": {
+    "category": "Validation | NotFound | Forbidden | Conflict | Unavailable",
+    "userMessage": "<safe message>",
+    "technicalMessage": "<diagnostic detail>",
+    "recoveryHandle": "<optional exported handle>"
+  }
+}
+```
+
+The broker kernel-verifies the peer's `(OS User Account, Canonical Executable Path)`, enforces `(Application, Namespace)` whitelist grants (`list | read | write`), decrypts secrets inside the broker process, records an audit entry without logging secret values, and fails closed on denial or outage.

@@ -89,4 +89,39 @@ public interface IParameterBinder
     /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
     /// <param name="dbType">The target ADO.NET database type.</param>
     public void AddNull(string name, DbType dbType);
+
+    /// <summary>Binds a floating-point vector parameter.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The vector values as a read-only memory buffer.</param>
+    public void AddVector(string name, ReadOnlyMemory<float> values);
+
+    /// <summary>Binds a nullable floating-point vector parameter.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The nullable vector values as a read-only memory buffer.</param>
+    public void AddNullableVector(string name, ReadOnlyMemory<float>? values);
+
+    /// <summary>Binds a JSON payload parameter or database null when null.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="json">The JSON string, or null for database null.</param>
+    public void AddJson(string name, string? json);
+
+    /// <summary>Binds a string array parameter or database null when null.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The string items, or null for database null.</param>
+    public void AddStringArray(string name, IReadOnlyList<string>? values);
+
+    /// <summary>Binds a GUID array parameter or database null when null.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The GUID items, or null for database null.</param>
+    public void AddGuidArray(string name, IReadOnlyList<Guid>? values);
+
+    /// <summary>Binds a 64-bit integer array parameter or database null when null.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The 64-bit integer items, or null for database null.</param>
+    public void AddInt64Array(string name, IReadOnlyList<long>? values);
+
+    /// <summary>Binds a 32-bit integer array parameter or database null when null.</summary>
+    /// <param name="name">The parameter name, with or without a leading <c>@</c>.</param>
+    /// <param name="values">The 32-bit integer items, or null for database null.</param>
+    public void AddInt32Array(string name, IReadOnlyList<int>? values);
 }

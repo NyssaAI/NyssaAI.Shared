@@ -11,6 +11,8 @@
 //     +-- renameVaultSecret(manifestPath, vaultName, secretId, newKey, options)
 //     +-- scanVault(manifestPath, vaultName, options)
 //     +-- setApplication(manifestPath, applicationName, configurationDirectory, lockTimeoutMs, manifestLockTimeoutMs)
+//     +-- setApplicationBrokerOverride(manifestPath, applicationName, useBroker, lockTimeoutMs)
+//     +-- setBrokerPolicy(manifestPath, isEnabled, endpoint, lockTimeoutMs)
 //     +-- shareNamespace(manifestPath, namespace, applicationName, sourceApplicationName, lockTimeoutMs)
 //     `-- unshareNamespace(manifestPath, namespace, applicationName, lockTimeoutMs)
 
@@ -23,6 +25,8 @@ import type { ApplicationManifestEntry } from "./ApplicationManifestEntry.js";
 import { ConfigurationManifestReader } from "./ConfigurationManifestReader.js";
 import { ConfigurationManifestWriter } from "./ConfigurationManifestWriter.js";
 import type { ManifestApplicationInfo } from "./ManifestApplicationInfo.js";
+import type { ManifestBrokerInfo } from "./ManifestBrokerInfo.js";
+import { ManifestBrokerWriter } from "./ManifestBrokerWriter.js";
 import { ManifestDiagnostics } from "./ManifestDiagnostics.js";
 import type { ManifestHealthReport } from "./ManifestHealthReport.js";
 import { ManifestMutations } from "./ManifestMutations.js";
@@ -52,23 +56,57 @@ export class ConfigurationManifestAdmin {
 
     const fullPath = path.resolve(manifestPath);
     if (!fs.existsSync(fullPath)) {
-      return ok({ applications: [], keyVaults: [], namespaceRegistry: {} });
+      return ok({
+        applications: [],
+        keyVaults: [],
+        namespaceRegistry: {},
+        broker: { isEnabled: false, endpoint: undefined }
+      });
     }
 
     const readRes = ConfigurationManifestReader.readManifest(fullPath);
     if (!readRes.ok) return readRes;
 
     const manifest = readRes.value;
+    const globalBrokerEnabled = manifest.broker?.isEnabled ?? false;
     const applications: ManifestApplicationInfo[] = Object.entries(manifest.applications ?? {})
       .sort(([a], [b]) => compareOrdinal(a, b))
-      .map(([appName, entry]) => this.toApplicationInfo(fullPath, appName, entry));
+      .map(([appName, entry]) => this.toApplicationInfo(fullPath, appName, entry, globalBrokerEnabled));
 
     const keyVaults: ManifestVaultInfo[] = Object.entries(manifest.keyVaults ?? {})
       .sort(([a], [b]) => compareOrdinal(a, b))
       .map(([vaultName, entry]) => this.toVaultInfo(vaultName, entry));
 
     const namespaceRegistry: Record<string, string> = { ...(manifest.namespaceRegistry ?? {}) };
-    return ok({ applications, keyVaults, namespaceRegistry });
+    const broker: ManifestBrokerInfo = {
+      isEnabled: globalBrokerEnabled,
+      endpoint: manifest.broker?.endpoint
+    };
+    return ok({ applications, keyVaults, namespaceRegistry, broker });
+  }
+
+  /**
+   * Sets global configuration broker policy in the manifest under exclusive lock.
+   */
+  public static setBrokerPolicy(
+    manifestPath: string,
+    isEnabled: boolean,
+    endpoint?: string | null,
+    lockTimeoutMs?: number
+  ): Result<void> {
+    return ManifestBrokerWriter.setBrokerPolicy(manifestPath, isEnabled, endpoint, lockTimeoutMs);
+  }
+
+  /**
+   * Sets or clears a per-application `useBroker` override in the manifest under exclusive lock.
+   */
+  public static setApplicationBrokerOverride(
+    manifestPath: string,
+    applicationName: string,
+    useBroker: boolean | null,
+    lockTimeoutMs?: number
+  ): Result<void> {
+    return ManifestBrokerWriter.setApplicationBrokerOverride(manifestPath, applicationName, useBroker, lockTimeoutMs);
   }
 
   /** Lists configuration namespaces owned by an application or opted into via `sharedNamespaces`. */
@@ -91,20 +129,23 @@ export class ConfigurationManifestAdmin {
     if (!section) {
       return fail(`manifest: '${fullPath}' has no section for '${applicationName}'`, "NotFound");
     }
-    if (!section.configurationDirectory || section.configurationDirectory.trim().length === 0) {
+    const effectiveUseBroker = section.useBroker ?? readRes.value.broker?.isEnabled ?? false;
+    if (!effectiveUseBroker && (!section.configurationDirectory || section.configurationDirectory.trim().length === 0)) {
       return fail(`manifest: the section for '${applicationName}' in '${fullPath}' names no configurationDirectory`, "NotFound");
     }
 
     const map = new Map<string, ManifestNamespaceInfo>();
-    const appDir = ConfigurationManifestReader.resolveDirectory(fullPath, section.configurationDirectory);
-    if (fs.existsSync(appDir) && fs.statSync(appDir).isDirectory()) {
-      for (const fileName of fs.readdirSync(appDir)) {
-        if (!fileName.endsWith(".json")) continue;
-        const name = fileName.slice(0, -".json".length);
-        if (!name || name.startsWith(".") || name.toLowerCase() === "config-manifest") continue;
-        const candidatePath = path.join(appDir, fileName);
-        if (fs.statSync(candidatePath).isFile()) {
-          map.set(name, { namespace: name, isShared: false, existsOnDisk: true });
+    if (section.configurationDirectory && section.configurationDirectory.trim().length > 0) {
+      const appDir = ConfigurationManifestReader.resolveDirectory(fullPath, section.configurationDirectory);
+      if (fs.existsSync(appDir) && fs.statSync(appDir).isDirectory()) {
+        for (const fileName of fs.readdirSync(appDir)) {
+          if (!fileName.endsWith(".json")) continue;
+          const name = fileName.slice(0, -".json".length);
+          if (!name || name.startsWith(".") || name.toLowerCase() === "config-manifest") continue;
+          const candidatePath = path.join(appDir, fileName);
+          if (fs.statSync(candidatePath).isFile()) {
+            map.set(name, { namespace: name, isShared: false, existsOnDisk: true });
+          }
         }
       }
     }
@@ -232,7 +273,8 @@ export class ConfigurationManifestAdmin {
   private static toApplicationInfo(
     manifestPath: string,
     name: string,
-    entry: ApplicationManifestEntry
+    entry: ApplicationManifestEntry,
+    globalBrokerEnabled: boolean
   ): ManifestApplicationInfo {
     let lockTimeoutMs = entry.lockTimeoutMs;
     if (lockTimeoutMs === undefined && entry.lockTimeout !== undefined) {
@@ -249,6 +291,7 @@ export class ConfigurationManifestAdmin {
       }
     }
 
+    const effectiveUseBroker = entry.useBroker ?? globalBrokerEnabled;
     return {
       name,
       configurationDirectory:
@@ -256,7 +299,9 @@ export class ConfigurationManifestAdmin {
           ? ConfigurationManifestReader.resolveDirectory(manifestPath, entry.configurationDirectory)
           : "",
       ...(lockTimeoutMs !== undefined ? { lockTimeoutMs } : {}),
-      sharedNamespaces: [...(entry.sharedNamespaces ?? [])]
+      sharedNamespaces: [...(entry.sharedNamespaces ?? [])],
+      ...(typeof entry.useBroker === "boolean" ? { useBroker: entry.useBroker } : {}),
+      effectiveUseBroker
     };
   }
 

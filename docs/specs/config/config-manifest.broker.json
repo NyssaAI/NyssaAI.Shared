@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "broker": {
+    "isEnabled": true,
+    "endpoint": null
+  },
+  "applications": {
+    "nyssa-second-brain": {
+      "useBroker": true
+    },
+    "local-debug-tool": {
+      "useBroker": false,
+      "configurationDirectory": "local-debug-tool"
+    }
+  }
+}

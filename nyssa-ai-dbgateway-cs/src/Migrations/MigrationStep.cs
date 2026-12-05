@@ -21,6 +21,27 @@ public sealed record MigrationStep
     /// <summary>Gets the optional step-specific command timeout in seconds (0 for infinite).</summary>
     public int? CommandTimeoutSeconds { get; init; }
 
+    /// <summary>Gets a value indicating whether this migration step is PostgreSQL-only.</summary>
+    internal bool IsPostgresOnly { get; init; }
+
+    /// <summary>Creates a PostgreSQL-only migration step.</summary>
+    /// <param name="number">The 1-based step number.</param>
+    /// <param name="upSql">The PostgreSQL upgrade SQL.</param>
+    /// <param name="downSql">The optional PostgreSQL downgrade SQL.</param>
+    /// <param name="commandTimeoutSeconds">The optional step command timeout in seconds.</param>
+    /// <returns>A configured <see cref="MigrationStep"/>.</returns>
+    public static MigrationStep Postgres(long number, string upSql, string? downSql = null, int? commandTimeoutSeconds = null) =>
+        new()
+        {
+            Number = number,
+            SqliteUpSql = string.Empty,
+            PostgresUpSql = upSql,
+            SqliteDownSql = null,
+            PostgresDownSql = downSql,
+            CommandTimeoutSeconds = commandTimeoutSeconds,
+            IsPostgresOnly = true
+        };
+
     /// <summary>Creates a universal migration step whose SQL executes identically on both SQLite and PostgreSQL.</summary>
     /// <param name="number">The 1-based step number.</param>
     /// <param name="upSql">The portable upgrade SQL.</param>
@@ -67,9 +88,29 @@ public sealed record MigrationStep
             CommandTimeoutSeconds = commandTimeoutSeconds
         };
 
-    internal string GetUpSql(DbDialect dialect) =>
-        dialect == DbDialect.Sqlite ? SqliteUpSql : PostgresUpSql;
+    internal string GetUpSql(DbDialect dialect)
+    {
+#pragma warning disable CS0618
+        if (dialect == DbDialect.Sqlite)
+#pragma warning restore CS0618
+        {
+            if (IsPostgresOnly)
+                throw new InvalidOperationException($"Migration step {Number} targets PostgreSQL only.");
+            return SqliteUpSql;
+        }
+        return PostgresUpSql;
+    }
 
-    internal string? GetDownSql(DbDialect dialect) =>
-        dialect == DbDialect.Sqlite ? SqliteDownSql : PostgresDownSql;
+    internal string? GetDownSql(DbDialect dialect)
+    {
+#pragma warning disable CS0618
+        if (dialect == DbDialect.Sqlite)
+#pragma warning restore CS0618
+        {
+            if (IsPostgresOnly)
+                throw new InvalidOperationException($"Migration step {Number} targets PostgreSQL only.");
+            return SqliteDownSql;
+        }
+        return PostgresDownSql;
+    }
 }

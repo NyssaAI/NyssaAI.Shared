@@ -6,9 +6,10 @@
 //     +-- DEFAULT_MANIFEST_FOLDER
 //     +-- SUPPORTED_VERSION
 //     +-- defaultManifestPath(homeDirectory)
-//     +-- readApplication(manifestPath, applicationName)
+//     +-- readApplication(manifestPath, applicationName, bypassBroker)
 //     +-- readManifest(manifestPath)
-//     `-- resolveDirectory(manifestPath, configurationDirectory)
+//     +-- resolveDirectory(manifestPath, configurationDirectory)
+//     `-- resolveEffectiveManifestPath(options)
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -18,6 +19,7 @@ import { DirectorySafety } from "../fileSecurity/DirectorySafety.js";
 import { TimeSpanParser } from "./TimeSpanParser.js";
 import { ManifestVaultValidator } from "./ManifestVaultValidator.js";
 import { ManifestNamespaceRegistry } from "./ManifestNamespaceRegistry.js";
+import { ManifestJsonParser } from "./ManifestJsonParser.js";
 import type { ConfigurationManifest } from "./ConfigurationManifest.js";
 import type { ApplicationManifestEntry } from "./ApplicationManifestEntry.js";
 import type { VaultManifestEntry } from "./VaultManifestEntry.js";
@@ -31,6 +33,43 @@ export class ConfigurationManifestReader {
   public static readonly DEFAULT_MANIFEST_FOLDER = ".nyssa-ai";
   public static readonly DEFAULT_LOCK_TIMEOUT_MS = 10000;
   public static readonly SUPPORTED_VERSION = 1;
+
+  /**
+   * Resolves the effective manifest path honoring explicit pin, local application manifest discovery, and user master fallback.
+   */
+  public static resolveEffectiveManifestPath(options?: {
+    readonly configManifest?: string | undefined;
+    readonly allowLocalManifestDiscovery?: boolean | undefined;
+    readonly runtimeRoot?: string | undefined;
+  }): { readonly manifestPath: string; readonly isLocalManifest: boolean } {
+    if (options?.configManifest && options.configManifest.trim().length > 0) {
+      return {
+        manifestPath: path.resolve(options.configManifest),
+        isLocalManifest: false
+      };
+    }
+
+    if (options?.allowLocalManifestDiscovery !== false) {
+      const root =
+        options?.runtimeRoot && options.runtimeRoot.trim().length > 0
+          ? path.resolve(options.runtimeRoot)
+          : process.argv[1] && process.argv[1].trim().length > 0
+            ? path.dirname(path.resolve(process.argv[1]))
+            : path.dirname(process.execPath);
+      const localCandidate = path.resolve(this.defaultManifestPath(root));
+      if (fs.existsSync(localCandidate)) {
+        return {
+          manifestPath: localCandidate,
+          isLocalManifest: true
+        };
+      }
+    }
+
+    return {
+      manifestPath: path.resolve(this.defaultManifestPath()),
+      isLocalManifest: false
+    };
+  }
 
   /**
    * Returns the user's default manifest path (<home>/.nyssa-ai/config-manifest.json).
@@ -72,20 +111,12 @@ export class ConfigurationManifestReader {
       return fail(`manifest: reading '${manifestPath}' failed: ${message}`, "Forbidden");
     }
 
-    let parsed: unknown;
-    try {
-      const stripped = this.stripJsonCommentsAndTrailingCommas(raw);
-      parsed = JSON.parse(stripped) as unknown;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return fail(`manifest: '${manifestPath}' failed validation: ${message}`, "Validation");
+    const parseRes = ManifestJsonParser.parseJsonc(manifestPath, raw);
+    if (!parseRes.ok) {
+      return parseRes;
     }
 
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return fail(`manifest: '${manifestPath}' failed validation: root must be a JSON object`, "Validation");
-    }
-
-    const root = parsed as Record<string, unknown>;
+    const root = parseRes.value;
     if (ManifestVaultValidator.hasAnySecrets(root)) {
       const privateSafe = DirectorySafety.verifyPrivateFile(manifestPath);
       if (!privateSafe.ok) {
@@ -98,6 +129,11 @@ export class ConfigurationManifestReader {
         `manifest: '${manifestPath}' is not a version ${this.SUPPORTED_VERSION} manifest`,
         "Validation"
       );
+    }
+
+    const brokerRes = ManifestJsonParser.parseBroker(manifestPath, root["broker"]);
+    if (!brokerRes.ok) {
+      return brokerRes;
     }
 
     const rawApps = root["applications"];
@@ -139,6 +175,16 @@ export class ConfigurationManifestReader {
           "Validation"
         );
       }
+      if (
+        sectionObj["useBroker"] !== undefined &&
+        sectionObj["useBroker"] !== null &&
+        typeof sectionObj["useBroker"] !== "boolean"
+      ) {
+        return fail(
+          `manifest: applications.${appName}.useBroker in '${manifestPath}' must be a boolean`,
+          "Validation"
+        );
+      }
       const namespaceFilesRes = ManifestNamespaceRegistry.resolveApplicationFiles(
         manifestPath,
         appName,
@@ -146,9 +192,12 @@ export class ConfigurationManifestReader {
         normalizedNamespaceRegistry
       );
       if (!namespaceFilesRes.ok) return namespaceFilesRes;
-      const { keyVault: _ignored, ...rest } = sectionObj;
+      const { keyVault: _ignored, useBroker: rawUseBroker, ...rest } = sectionObj;
       void _ignored;
-      normalizedApps[appName] = rest as ApplicationManifestEntry;
+      normalizedApps[appName] = {
+        ...(rest as ApplicationManifestEntry),
+        ...(typeof rawUseBroker === "boolean" ? { useBroker: rawUseBroker } : {})
+      };
     }
 
     const normalizedVaults: Record<string, VaultManifestEntry> = {};
@@ -162,6 +211,7 @@ export class ConfigurationManifestReader {
 
     return ok({
       version: this.SUPPORTED_VERSION,
+      ...(brokerRes.value !== undefined ? { broker: brokerRes.value } : {}),
       keyVaults: normalizedVaults,
       namespaceRegistry: normalizedNamespaceRegistry,
       applications: normalizedApps
@@ -169,11 +219,12 @@ export class ConfigurationManifestReader {
   }
 
   /**
-   * Reads the configuration section for one application, returning its settled settings and root keyVaults.
+   * Reads the configuration section for one application, returning its settled settings, broker policy, and root keyVaults.
    */
   public static readApplication(
     manifestPath: string,
-    applicationName: string
+    applicationName: string,
+    bypassBroker: boolean = false
   ): Result<ResolvedApplicationSettings> {
     const manifestResult = this.readManifest(manifestPath);
     if (!manifestResult.ok) {
@@ -189,12 +240,18 @@ export class ConfigurationManifestReader {
       );
     }
 
-    if (!section.configurationDirectory || section.configurationDirectory.trim().length === 0) {
+    const effectiveUseBroker = !bypassBroker && (section.useBroker ?? manifest.broker?.isEnabled ?? false);
+    if (!effectiveUseBroker && (!section.configurationDirectory || section.configurationDirectory.trim().length === 0)) {
       return fail(
         `manifest: the section for '${applicationName}' in '${manifestPath}' names no configurationDirectory`,
         "NotFound"
       );
     }
+
+    const resolvedDirectory =
+      section.configurationDirectory && section.configurationDirectory.trim().length > 0
+        ? this.resolveDirectory(manifestPath, section.configurationDirectory)
+        : "";
 
     const namespaceFilesRes = ManifestNamespaceRegistry.resolveApplicationFiles(
       manifestPath,
@@ -234,66 +291,12 @@ export class ConfigurationManifestReader {
     }
 
     return ok({
-      configurationDirectory: this.resolveDirectory(manifestPath, section.configurationDirectory),
+      configurationDirectory: resolvedDirectory,
       lockTimeoutMs,
       keyVaults: manifest.keyVaults ?? {},
-      namespaceFiles: namespaceFilesRes.value
+      namespaceFiles: namespaceFilesRes.value,
+      effectiveUseBroker,
+      ...(manifest.broker?.endpoint != null ? { brokerEndpoint: manifest.broker.endpoint } : {})
     });
-  }
-
-  /**
-   * Strips // line comments, /* block comments * /, and trailing commas outside string literals.
-   */
-  private static stripJsonCommentsAndTrailingCommas(input: string): string {
-    let out = "";
-    let inString = false;
-    let escaped = false;
-    for (let i = 0; i < input.length; i++) {
-      const ch = input[i]!;
-      const next = input[i + 1];
-      if (inString) {
-        out += ch;
-        if (escaped) escaped = false;
-        else if (ch === "\\") escaped = true;
-        else if (ch === "\"") inString = false;
-      } else if (ch === "\"") {
-        inString = true;
-        out += ch;
-      } else if (ch === "/" && next === "/") {
-        i += 2;
-        while (i < input.length && input[i] !== "\n") i++;
-        i--;
-      } else if (ch === "/" && next === "*") {
-        i += 2;
-        while (i < input.length && !(input[i] === "*" && input[i + 1] === "/")) i++;
-        i++;
-      } else {
-        out += ch;
-      }
-    }
-
-    let finalOut = "";
-    inString = false;
-    escaped = false;
-    for (let j = 0; j < out.length; j++) {
-      const ch = out[j]!;
-      if (inString) {
-        finalOut += ch;
-        if (escaped) escaped = false;
-        else if (ch === "\\") escaped = true;
-        else if (ch === "\"") inString = false;
-      } else if (ch === "\"") {
-        inString = true;
-        finalOut += ch;
-      } else if (ch === ",") {
-        let k = j + 1;
-        while (k < out.length && /\s/.test(out[k]!)) k++;
-        if (k < out.length && (out[k] === "}" || out[k] === "]")) continue;
-        finalOut += ch;
-      } else {
-        finalOut += ch;
-      }
-    }
-    return finalOut;
   }
 }

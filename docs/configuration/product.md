@@ -2,7 +2,7 @@
 
 ## Purpose
 
-NyssaAI Configuration (`NyssaAI.Configuration` for .NET and `@nyssa-ai/configuration` for TypeScript/Node.js) is a cross-platform configuration and secret-management library for applications and command-line tools. It provides a single consistent interface (`IConfiguration` and `IConfigurationExtensions`) to read, write, list, remove, migrate, and recover settings that persist across runs — whether stored as plain JSON, encrypted locally using an OS-keyring-protected key (`aesLocal`), managed as self-refreshing OAuth grants (`oauth`), or held in a remote cloud secret vault.
+NyssaAI Configuration (`NyssaAI.Configuration` for .NET, `@nyssa-ai/configuration` for TypeScript/Node.js, and `nyssa-ai-configuration` for Python) is a cross-platform configuration and secret-management library for applications and command-line tools. It provides a single consistent interface (`IConfiguration` and `IConfigurationExtensions`) to read, write, list, remove, migrate, and recover settings that persist across runs, whether stored as plain JSON, encrypted locally using an OS-keyring-protected key (`aesLocal`), managed as self-refreshing OAuth grants (`oauth`), held in a remote cloud secret vault, or served across OS user accounts through the host configuration broker.
 
 ## Audience
 
@@ -42,6 +42,12 @@ NyssaAI Configuration unifies configuration and secret access behind `IConfigura
 - **Fail-closed security posture:** Startup and file operations reject unsafe directory permissions, secret-bearing manifests readable by other users, and unavailable OS credential stores before exposing or overwriting sensitive data.
 - **Single read/write mental model:** Consumer classes read settings and secrets through `IConfiguration` without knowing whether an entry is plaintext, locally encrypted, an OAuth bearer token, or a cloud vault pointer.
 - **Deterministic concurrency and recovery:** Concurrent processes coordinate safely through cross-process lock files and atomic temp-file replacement, and interrupted multi-step operations surface structured diagnostics (`ConfigurationOperationProgress`) with safe recovery handles.
+
+## Core Concepts & Macro-Flows
+
+Foundational domain concepts and end-to-end macro-flows are maintained in `concepts/` and anchored by canonical terms in [GLOSSARY.md](GLOSSARY.md):
+
+- [C-01: Manifest Discovery & Broker Routing](concepts/c-01-manifest-discovery-and-broker-routing.md): defines local vs. user manifest discovery precedence, global and per-application broker routing rules, and scoped keyring custody.
 
 ## Features
 

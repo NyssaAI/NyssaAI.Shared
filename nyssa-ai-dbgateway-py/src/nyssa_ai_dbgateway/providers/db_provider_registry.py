@@ -11,6 +11,7 @@ from nyssa_ai_dbgateway.providers.db_provider import DbProvider
 from nyssa_ai_dbgateway.providers.db_provider_registration import DbProviderRegistration
 from nyssa_ai_dbgateway.providers.db_provider_sqlite import DbProviderSqlite
 from nyssa_ai_dbgateway.providers.db_provider_postgres import DbProviderPostgres
+from nyssa_ai_dbgateway.providers.db_provider_pglite import DbProviderPglite
 
 
 class DbProviderRegistry:
@@ -31,6 +32,7 @@ class DbProviderRegistry:
             "postgresql": DbProviderPostgres.prepare,
             "npgsql": DbProviderPostgres.prepare,
             "psycopg": DbProviderPostgres.prepare,
+            "pglite": DbProviderPglite.prepare,
         }
 
         if custom_registrations:

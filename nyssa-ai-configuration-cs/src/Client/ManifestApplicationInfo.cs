@@ -16,4 +16,10 @@ public sealed record ManifestApplicationInfo
 
     /// <summary>Gets the shared namespaces registered in <c>namespaceRegistry</c> that this application opts into.</summary>
     public IReadOnlyList<string> SharedNamespaces { get; init; } = [];
+
+    /// <summary>Gets whether this application explicitly overrides broker usage, or null when using default.</summary>
+    public bool? UseBroker { get; init; }
+
+    /// <summary>Gets a value indicating whether broker usage is effective for this application.</summary>
+    public bool EffectiveUseBroker { get; init; }
 }

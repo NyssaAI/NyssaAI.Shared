@@ -11,6 +11,8 @@
 #     +-- rename_vault_secret(manifest_path, vault_name, secret_id, new_key, keyring, vault_factories)
 #     +-- scan_vault(manifest_path, vault_name, keyring, vault_factories)
 #     +-- set_application(manifest_path, application_name, configuration_directory, lock_timeout_ms, manifest_lock_timeout_ms)
+#     +-- set_application_broker_override(manifest_path, application_name, use_broker, lock_timeout_ms)
+#     +-- set_broker_policy(manifest_path, is_enabled, endpoint, lock_timeout_ms)
 #     +-- share_namespace(manifest_path, namespace, application_name, source_application_name, lock_timeout_ms)
 #     `-- unshare_namespace(manifest_path, namespace, application_name, lock_timeout_ms)
 """Manifest administration API for metadata, applications, shared namespaces, vault operations, and health checks."""
@@ -28,6 +30,7 @@ from nyssa_ai_configuration.cloud_key_vaults.types import VaultSecretMetadata
 from nyssa_ai_configuration.keyring.keyring import Keyring
 from nyssa_ai_configuration.manifest.configuration_manifest_reader import ConfigurationManifestReader
 from nyssa_ai_configuration.manifest.manifest_application_manager import ManifestApplicationManager
+from nyssa_ai_configuration.manifest.manifest_broker_writer import ManifestBrokerWriter
 from nyssa_ai_configuration.manifest.manifest_health_checker import ManifestHealthChecker
 from nyssa_ai_configuration.manifest.manifest_namespace_sharer import ManifestNamespaceSharer
 from nyssa_ai_configuration.manifest.manifest_vault_scanner import ManifestVaultScanner
@@ -46,6 +49,36 @@ _DEFAULT_LOCK_TIMEOUT_MS: Final[int] = 10000
 
 class ConfigurationManifestAdmin:
     """Administrative operations for reading manifest metadata, managing applications, sharing namespaces, and scanning vaults."""
+
+    @staticmethod
+    def set_broker_policy(
+        manifest_path: str | Path,
+        is_enabled: bool,
+        endpoint: str | None = None,
+        lock_timeout_ms: int = 10000,
+    ) -> Result[None]:
+        """Update global broker policy settings in manifest_path under lock."""
+        return ManifestBrokerWriter.set_broker_policy(
+            manifest_path=manifest_path,
+            is_enabled=is_enabled,
+            endpoint=endpoint,
+            lock_timeout_ms=lock_timeout_ms,
+        )
+
+    @staticmethod
+    def set_application_broker_override(
+        manifest_path: str | Path,
+        application_name: str,
+        use_broker: bool | None,
+        lock_timeout_ms: int = 10000,
+    ) -> Result[None]:
+        """Set or clear an application's per-application useBroker override in manifest_path under lock."""
+        return ManifestBrokerWriter.set_application_broker_override(
+            manifest_path=manifest_path,
+            application_name=application_name,
+            use_broker=use_broker,
+            lock_timeout_ms=lock_timeout_ms,
+        )
 
     @staticmethod
     def read_manifest(manifest_path: str | Path) -> Result[ManifestSnapshot]:
@@ -67,6 +100,8 @@ class ConfigurationManifestAdmin:
             ManifestApplicationInfo(
                 name=app_name,
                 configuration_directory=entry.configuration_directory,
+                use_broker=entry.use_broker,
+                effective_use_broker=entry.effective_use_broker,
                 lock_timeout_ms=entry.lock_timeout_ms,
                 shared_namespaces=entry.shared_namespaces,
             )
@@ -87,6 +122,7 @@ class ConfigurationManifestAdmin:
         return ok(
             ManifestSnapshot(
                 applications=applications,
+                broker=doc.broker,
                 key_vaults=key_vaults,
                 namespace_registry=dict(doc.namespace_registry),
             )
@@ -143,22 +179,25 @@ class ConfigurationManifestAdmin:
         section = doc.applications.get(application_name)
         if section is None:
             return fail(f"manifest: '{resolved}' has no section for '{application_name}'", "NotFound")
-        if not section.configuration_directory or not section.configuration_directory.strip():
+        if not section.effective_use_broker and (
+            not section.configuration_directory or not section.configuration_directory.strip()
+        ):
             return fail(
                 f"manifest: the section for '{application_name}' in '{resolved}' names no configurationDirectory",
                 "NotFound",
             )
 
         entries: dict[str, ManifestNamespaceInfo] = {}
-        app_dir = Path(section.configuration_directory)
-        if app_dir.is_dir():
-            for child in app_dir.iterdir():
-                if not child.is_file() or child.suffix != ".json":
-                    continue
-                name = child.stem
-                if not name or name.startswith(".") or name.lower() == "config-manifest":
-                    continue
-                entries[name] = ManifestNamespaceInfo(namespace=name, is_shared=False, exists_on_disk=True)
+        if section.configuration_directory and section.configuration_directory.strip():
+            app_dir = Path(section.configuration_directory)
+            if app_dir.is_dir():
+                for child in app_dir.iterdir():
+                    if not child.is_file() or child.suffix != ".json":
+                        continue
+                    name = child.stem
+                    if not name or name.startswith(".") or name.lower() == "config-manifest":
+                        continue
+                    entries[name] = ManifestNamespaceInfo(namespace=name, is_shared=False, exists_on_disk=True)
 
         for shared_name in section.shared_namespaces:
             rel_path = doc.namespace_registry.get(shared_name)

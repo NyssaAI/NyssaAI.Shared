@@ -72,6 +72,13 @@ internal static class ConfigurationManifestReader
                 return Result<ConfigurationManifest?>.Failure(privateFile.Errors);
         }
 
+        if (manifest.Broker is { Endpoint: not null } broker
+            && (string.IsNullOrWhiteSpace(broker.Endpoint) || broker.Endpoint.Any(char.IsControl)))
+        {
+            return Result<ConfigurationManifest?>.Failure(ValidationFailure(
+                $"manifest: broker.endpoint in '{path}' must be non-blank and must not contain control characters"));
+        }
+
         var registryResult = ManifestNamespaceRegistry.Parse(path, manifest.NamespaceRegistry);
         if (registryResult.IsFailure)
             return Result<ConfigurationManifest?>.Failure(registryResult.Errors);
@@ -120,10 +127,14 @@ internal static class ConfigurationManifestReader
         });
     }
 
-    /// <summary>Reads one application's section and settles it: directory absolute, timeout parsed, vaults validated.</summary>
+    /// <summary>Reads one application's section and settles it: directory absolute, timeout parsed, vaults validated, broker policy evaluated.</summary>
     /// <param name="path">The manifest path.</param>
     /// <param name="applicationName">The application whose section is wanted.</param>
-    public static Result<ApplicationManifestSettings> ReadApplication(string path, string applicationName)
+    /// <param name="bypassBroker">When true, forces local file mode regardless of manifest broker settings.</param>
+    public static Result<ApplicationManifestSettings> ReadApplication(
+        string path,
+        string applicationName,
+        bool bypassBroker = false)
     {
         var manifest = Read(path);
         if (manifest.IsFailure)
@@ -135,7 +146,8 @@ internal static class ConfigurationManifestReader
         if (!manifest.Value.Applications!.TryGetValue(applicationName, out var section))
             return Result<ApplicationManifestSettings>.Failure(ApplicationNotListed(path, applicationName));
 
-        if (string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
+        var effectiveUseBroker = !bypassBroker && (section.UseBroker ?? manifest.Value.Broker?.IsEnabled ?? false);
+        if (!effectiveUseBroker && string.IsNullOrWhiteSpace(section.ConfigurationDirectory))
             return Result<ApplicationManifestSettings>.Failure(DirectoryNotNamed(path, applicationName));
 
         var lockTimeout = ParseLockTimeout(section, path, applicationName);
@@ -145,12 +157,18 @@ internal static class ConfigurationManifestReader
         var namespaceFiles = ManifestNamespaceRegistry.ResolveApplicationFiles(
             path, section.SharedNamespaces, manifest.Value.NamespaceRegistry!);
 
+        var resolvedDirectory = string.IsNullOrWhiteSpace(section.ConfigurationDirectory)
+            ? string.Empty
+            : ResolveDirectory(path, section.ConfigurationDirectory);
+
         return Result<ApplicationManifestSettings>.Success(new ApplicationManifestSettings
         {
-            ConfigurationDirectory = ResolveDirectory(path, section.ConfigurationDirectory),
+            ConfigurationDirectory = resolvedDirectory,
             LockTimeout = lockTimeout.Value,
             KeyVaults = manifest.Value.KeyVaults!,
             NamespaceFiles = namespaceFiles,
+            EffectiveUseBroker = effectiveUseBroker,
+            BrokerEndpoint = manifest.Value.Broker?.Endpoint,
         });
     }
 

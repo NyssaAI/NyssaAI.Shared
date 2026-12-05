@@ -37,6 +37,7 @@ export type { IKeyring } from "./keyring/IKeyring.js";
 export type { ApplicationManifestEntry } from "./manifest/ApplicationManifestEntry.js";
 export type { ConfigurationManifest } from "./manifest/ConfigurationManifest.js";
 export type { ManifestApplicationInfo } from "./manifest/ManifestApplicationInfo.js";
+export type { ManifestBrokerInfo } from "./manifest/ManifestBrokerInfo.js";
 export type { ManifestHealthReport } from "./manifest/ManifestHealthReport.js";
 export type { ManifestNamespaceInfo } from "./manifest/ManifestNamespaceInfo.js";
 export type { ManifestSnapshot } from "./manifest/ManifestSnapshot.js";

@@ -3,7 +3,7 @@
 # `-- ConfigurationRecoveryCoordinator
 #     +-- attempt(result, state)
 #     +-- cleanup_steps(steps)
-#     +-- new(document_factory, get_vault, get_cipher, protector)
+#     +-- new(document_factory, get_vault, get_cipher, protector, seal_aes_local)
 #     +-- outcome(state)
 #     +-- prepare_step(provider_name, action, namespace, key, value, source, is_json)
 #     +-- recover(handle)
@@ -52,12 +52,14 @@ class ConfigurationRecoveryCoordinator:
         get_vault: Callable[[str], Result[CloudKeyVault]],
         get_cipher: Callable[[], Result[ConfigurationCipher]],
         protector: ConfigurationRecoveryTokenProtector | None = None,
+        seal_aes_local: Callable[[str, str, str], Result[str]] | None = None,
     ) -> None:
-        """Initialize with document factory, vault lookup, cipher lookup, and token protector."""
+        """Initialize with document factory, vault lookup, cipher lookup, token protector, and optional aesLocal sealer."""
         self._documents = document_factory
         self._get_vault = get_vault
         self._get_cipher = get_cipher
         self._protector = protector
+        self._seal_aes_local = seal_aes_local
 
     def prepare_step(
         self, provider_name: str, action: CloudKeyVaultAction, namespace: str, key: str,
@@ -278,11 +280,11 @@ class ConfigurationRecoveryCoordinator:
             steps[index] = replace(step, state="Applied", output=ConfigurationValue(value=req.value, is_json_value=step.is_json_value))
             return ok(None)
         if step.provider == "aesLocal":
-            c_res = self._get_cipher()
-            if not c_res.ok:
-                steps[index] = replace(step, state="Failed")
-                return c_res
-            s_res = c_res.value.seal(req.value, req.namespace, req.key)
+            if self._seal_aes_local is not None:
+                s_res = self._seal_aes_local(req.value, req.namespace, req.key)
+            else:
+                c_res = self._get_cipher()
+                s_res = c_res.value.seal(req.value, req.namespace, req.key) if c_res.ok else c_res
             if not s_res.ok:
                 steps[index] = replace(step, state="Failed")
                 return s_res

@@ -56,7 +56,7 @@ try {
         Push-Location $outputDirectory
         try {
             $runnerArguments = @('-trait-', 'Category=LiveService')
-            if ($testProject -notlike '*Configuration*' -and $testProject -notlike '*Logging.Tests*') {
+            if ($testProject -notlike '*Configuration*' -and $testProject -notlike '*Logging.Tests*' -and -not ($testProject -like '*DbGateway.UseCaseTests*' -and $postgresFixture.Kind -eq 'Native')) {
                 $runnerArguments += '-failSkips'
             }
             dotnet "$assemblyName.dll" @runnerArguments

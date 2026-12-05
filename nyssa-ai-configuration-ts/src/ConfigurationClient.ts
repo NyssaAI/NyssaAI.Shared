@@ -27,7 +27,7 @@ import * as crypto from "node:crypto";
 import { ok, fail, type Result } from "@nyssa-ai/result";
 import { ConfigurationAttempt } from "./values/ConfigurationAttempt.js";
 import { ConfigurationBootstrap } from "./ConfigurationBootstrap.js";
-import type { ConfigurationStore } from "./values/ConfigurationStore.js";
+import type { ConfigurationValuesStore } from "./values/ConfigurationValuesStore.js";
 import type { Configuration } from "./Configuration.js";
 import type { ConfigurationMaintainer } from "./ConfigurationMaintainer.js";
 import type { IConfiguration } from "./IConfiguration.js";
@@ -52,16 +52,16 @@ import { AdaptiveSecretInputProvider } from "./secretInput/AdaptiveSecretInputPr
  * OAuth 2.0 PKCE credentials, secret cache eviction, and cross-process namespace documents.
  */
 export class ConfigurationClient {
-  private static readonly CLIENT_VERSION = "0.11.0";
+  private static readonly CLIENT_VERSION = "0.12.0";
 
   public readonly applicationName: string;
   public readonly configurationDirectory: string;
-  private readonly _store: ConfigurationStore;
+  private readonly _store: ConfigurationValuesStore;
 
   private constructor(
     applicationName: string,
     configurationDirectory: string,
-    store: ConfigurationStore
+    store: ConfigurationValuesStore
   ) {
     this.applicationName = applicationName;
     this.configurationDirectory = configurationDirectory;
@@ -70,7 +70,7 @@ export class ConfigurationClient {
 
   /** Initializes a ConfigurationClient according to the supplied or default options. */
   public static async initialize(options?: ConfigurationOptions): Promise<Result<ConfigurationClient>> {
-    const bootRes = await ConfigurationBootstrap.createStore(options);
+    const bootRes = await ConfigurationBootstrap.createClientBackend(options);
     if (!bootRes.ok) {
       return bootRes;
     }
@@ -163,14 +163,7 @@ export class ConfigurationClient {
   }
 
   public async getAs<T>(namespace: string, key: string, signal?: AbortSignal): Promise<Result<T>> {
-    return this.executeLogged("getAs", async () => {
-      const res = await this._store.get(namespace, key, signal);
-      if (!res.ok) return res;
-      if (res.value === null) {
-        return fail(`The configuration value at '${namespace}/${key}' deserialized to null.`, "Validation");
-      }
-      return ok(res.value as T);
-    });
+    return this.executeLogged("getAs", async () => this._store.getAs<T>(namespace, key, signal));
   }
 
   public async getNamespace<T>(namespace: string, signal?: AbortSignal): Promise<Result<T>> {
@@ -182,7 +175,7 @@ export class ConfigurationClient {
   }
 
   public async setAs<T>(namespace: string, key: string, value: T, options?: SetOptions, signal?: AbortSignal): Promise<Result<void>> {
-    return this.executeLogged("setAs", async () => this._store.set(namespace, key, value, options?.encrypted, options?.provider, signal));
+    return this.executeLogged("setAs", async () => this._store.setAs<T>(namespace, key, value, options?.encrypted, options?.provider, signal));
   }
 
   public async setNamespace<T>(namespace: string, value: T, signal?: AbortSignal): Promise<ConfigurationAttempt<void>> {

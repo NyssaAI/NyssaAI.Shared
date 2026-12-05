@@ -42,7 +42,9 @@ public sealed class DbGatewayProviderTutorials
         private readonly string _connectionString;
         public CustomSqliteProvider(string connectionString) => _connectionString = connectionString;
         public string DatabaseProvider => "custom-sqlite";
+#pragma warning disable CS0618
         public DbDialect Dialect => DbDialect.Sqlite;
+#pragma warning restore CS0618
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {

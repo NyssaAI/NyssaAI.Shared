@@ -2,6 +2,7 @@
 // Public interface:
 // `-- ConfigurationManifest
 //     +-- applications
+//     +-- broker
 //     +-- keyVaults
 //     +-- namespaceRegistry
 //     `-- version
@@ -17,4 +18,5 @@ export interface ConfigurationManifest {
   readonly keyVaults?: Readonly<Record<string, VaultManifestEntry>> | undefined;
   readonly namespaceRegistry?: Readonly<Record<string, string>> | undefined;
   readonly applications?: Readonly<Record<string, ApplicationManifestEntry>> | undefined;
+  readonly broker?: { readonly isEnabled?: boolean | undefined; readonly endpoint?: string | null | undefined } | undefined;
 }

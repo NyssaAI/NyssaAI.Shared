@@ -245,8 +245,13 @@ internal static class ConfigurationManifestWriter
         foreach (var (appName, section) in manifest.Applications ?? [])
             applications[appName] = section with { KeyVault = null };
 
+        BrokerManifestEntry? broker = manifest.Broker is { IsEnabled: true } or { Endpoint: not null }
+            ? manifest.Broker
+            : null;
+
         return manifest with
         {
+            Broker = broker,
             KeyVaults = keyVaults,
             NamespaceRegistry = manifest.NamespaceRegistry is { Count: > 0 }
                 ? new Dictionary<string, string>(manifest.NamespaceRegistry, StringComparer.Ordinal)

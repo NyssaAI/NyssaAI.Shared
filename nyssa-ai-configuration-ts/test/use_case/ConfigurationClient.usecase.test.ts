@@ -137,10 +137,25 @@ describe("ConfigurationClient Public Use-Case Workflow", () => {
       .readFileSync(logPath, "utf8")
       .split(/\r?\n/)
       .filter((l) => l.trim().length > 0)
-      .map((l) => JSON.parse(l) as { readonly Module: string; readonly Operation: string });
+      .map(
+        (l) =>
+          JSON.parse(l) as {
+            readonly Module: string;
+            readonly Operation: string;
+            readonly AdditionalFields?: { readonly version?: string };
+          }
+      );
 
     expect(lines.some((r) => r.Module === "nyssa_ai_configuration" && r.Operation === "set")).toBe(true);
     expect(lines.some((r) => r.Module === "nyssa_ai_configuration" && r.Operation === "get")).toBe(true);
     expect(lines.some((r) => r.Module === "nyssa_ai_configuration.store" && r.Operation === "store.get")).toBe(true);
+    expect(
+      lines.some(
+        (r) =>
+          r.Module === "nyssa_ai_configuration" &&
+          r.Operation === "set" &&
+          r.AdditionalFields?.version === "0.12.0"
+      )
+    ).toBe(true);
   });
 });

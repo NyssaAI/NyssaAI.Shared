@@ -12,6 +12,7 @@ namespace NyssaAI.Configuration.Manifest;
 [JsonSerializable(typeof(ConfigurationManifest))]
 [JsonSerializable(typeof(ManifestSecretEnvelope))]
 [JsonSerializable(typeof(Dictionary<string, ManifestSecretEnvelope>))]
+[JsonSerializable(typeof(BrokerManifestEntry))]
 internal sealed partial class ManifestJsonContext : JsonSerializerContext
 {
 }

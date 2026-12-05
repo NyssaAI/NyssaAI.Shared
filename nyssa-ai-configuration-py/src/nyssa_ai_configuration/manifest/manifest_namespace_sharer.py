@@ -82,7 +82,7 @@ class ManifestNamespaceSharer:
             existing_doc, apps_dict, namespace_registry = existing_res.value
             namespace_registry[namespace] = file_path
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved, serialized)
             if not write_res.ok:
@@ -141,7 +141,7 @@ class ManifestNamespaceSharer:
 
             _attach_namespace_to_section(apps_dict, application_name, namespace)
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved, serialized)
             if not write_res.ok:
@@ -217,29 +217,31 @@ class ManifestNamespaceSharer:
 
             moved_from_source: Path | None = None
             if source_application_name is not None:
-                src_dir = Path(existing_doc.applications[source_application_name].configuration_directory)
-                src_file = (src_dir / f"{namespace}.json").resolve()
-                if src_file.is_file() and not shared_file.exists():
-                    src_dir_safe = DirectorySafety.verify(src_dir)
-                    if not src_dir_safe.ok:
-                        return src_dir_safe
-                    src_file_safe = DirectorySafety.verify_file(src_file)
-                    if not src_file_safe.ok:
-                        return src_file_safe
-                    try:
-                        src_content = src_file.read_text(encoding="utf-8")
-                    except OSError as exc:
-                        return fail(f"manifest: failed to read source namespace file '{src_file}': {exc}", "Forbidden", exc)
-                    copied_res = ProtectedFileSystem.create_file(shared_file, src_content)
-                    if not copied_res.ok:
-                        return copied_res
-                    moved_from_source = src_file
+                raw_src_dir = existing_doc.applications[source_application_name].configuration_directory
+                if raw_src_dir.strip():
+                    src_dir = Path(raw_src_dir)
+                    src_file = (src_dir / f"{namespace}.json").resolve()
+                    if src_file.is_file() and not shared_file.exists():
+                        src_dir_safe = DirectorySafety.verify(src_dir)
+                        if not src_dir_safe.ok:
+                            return src_dir_safe
+                        src_file_safe = DirectorySafety.verify_file(src_file)
+                        if not src_file_safe.ok:
+                            return src_file_safe
+                        try:
+                            src_content = src_file.read_text(encoding="utf-8")
+                        except OSError as exc:
+                            return fail(f"manifest: failed to read source namespace file '{src_file}': {exc}", "Forbidden", exc)
+                        copied_res = ProtectedFileSystem.create_file(shared_file, src_content)
+                        if not copied_res.ok:
+                            return copied_res
+                        moved_from_source = src_file
                 _attach_namespace_to_section(apps_dict, source_application_name, namespace)
 
             _attach_namespace_to_section(apps_dict, application_name, namespace)
 
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved, serialized)
             if not write_res.ok:
@@ -320,7 +322,7 @@ class ManifestNamespaceSharer:
                 namespace_registry.pop(namespace, None)
 
             serialized = ConfigurationManifestWriter._serialize_document(
-                existing_doc.key_vaults, apps_dict, namespace_registry
+                existing_doc.key_vaults, apps_dict, namespace_registry, existing_doc.broker
             )
             write_res = ProtectedFileSystem.create_file(resolved, serialized)
             if not write_res.ok:

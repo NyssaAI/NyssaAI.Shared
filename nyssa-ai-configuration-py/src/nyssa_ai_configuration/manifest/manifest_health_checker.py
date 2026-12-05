@@ -95,6 +95,13 @@ class ManifestHealthChecker:
         if parsed.get("version") != _SUPPORTED_VERSION:
             issues_list.append(f"manifest: '{resolved}' is not a version {_SUPPORTED_VERSION} manifest")
 
+        broker_res = ConfigurationManifestReader._parse_broker(resolved, parsed.get("broker"))
+        if broker_res.ok:
+            global_broker_enabled = broker_res.value.is_enabled
+        else:
+            issues_list.append(broker_res.message)
+            global_broker_enabled = False
+
         ns_raw = parsed.get("namespaceRegistry")
         ns_res = NamespaceRegistry.parse(resolved, ns_raw)
         if ns_res.ok:
@@ -109,7 +116,7 @@ class ManifestHealthChecker:
         shared_namespace_count = len(ns_raw) if isinstance(ns_raw, dict) else 0
 
         application_count = ManifestHealthChecker._inspect_applications(
-            resolved, parsed.get("applications"), namespace_registry, issues_list
+            resolved, parsed.get("applications"), namespace_registry, issues_list, global_broker_enabled
         )
         vault_count = ManifestHealthChecker._inspect_vaults(resolved, parsed.get("keyVaults"), issues_list)
 
@@ -131,6 +138,7 @@ class ManifestHealthChecker:
         apps_raw: object,
         namespace_registry: dict[str, str],
         issues_list: list[str],
+        global_broker_enabled: bool = False,
     ) -> int:
         if apps_raw is not None and not isinstance(apps_raw, dict):
             issues_list.append(f"manifest: '{resolved}' requires an 'applications' object")
@@ -145,10 +153,21 @@ class ManifestHealthChecker:
             if isinstance(raw_shared, list):
                 referenced_shared.update(str(item) for item in raw_shared)
             entry_res = ApplicationManifestEntryReader.parse(
-                resolved, app_name, section, namespace_registry, ConfigurationManifestReader._parse_timeout
+                resolved,
+                app_name,
+                section,
+                namespace_registry,
+                ConfigurationManifestReader._parse_timeout,
+                global_broker_enabled=global_broker_enabled,
             )
             if not entry_res.ok:
                 issues_list.append(entry_res.message)
+                continue
+            if not entry_res.value.configuration_directory.strip():
+                if not entry_res.value.effective_use_broker:
+                    issues_list.append(
+                        f"manifest: the section for '{app_name}' in '{resolved}' names no configurationDirectory"
+                    )
                 continue
             app_dir = Path(entry_res.value.configuration_directory)
             if not app_dir.is_dir():
